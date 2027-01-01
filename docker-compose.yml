@@ -4,15 +4,19 @@
 # port is published on 127.0.0.1 only, for local checks.
 services:
   db:
-    image: postgres:16-alpine
+    # Pinned minor version (16.16 fixed CVE-2026-120143..120154); make up pulls the latest build of it.
+    image: postgres:16.16-alpine
     environment:
-      POSTGRES_USER: donations
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-donations}
+      # Superuser only for the init script; the app uses donations_app (deploy/postgres-init).
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (openssl rand -hex 24)}
       POSTGRES_DB: donations
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env (openssl rand -hex 24)}
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U donations -d donations"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d donations"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -25,7 +29,7 @@ services:
         required: false
     environment:
       STORE: postgres
-      DATABASE_URL: postgres://donations:${POSTGRES_PASSWORD:-donations}@db:5432/donations?sslmode=disable
+      DATABASE_URL: postgres://donations_app:${APP_DB_PASSWORD}@db:5432/donations?sslmode=disable
       AUDIO_DIR: /data/audio
       PUBLIC_BASE_URL: https://${DOMAIN:-localhost}
       # Requests reach the app through Caddy, which sets X-Forwarded-For to the client IP.

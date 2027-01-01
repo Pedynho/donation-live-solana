@@ -58,6 +58,19 @@ para o `DOMAIN` do `.env`, que precisa apontar (DNS) para a máquina. O app só 
   pelo navegador), útil só para testar o modo real na própria máquina.
 - O sandbox continua em HTTP, só em `127.0.0.1`.
 
+### Banco e segredos
+
+- `OVERLAY_TOKEN` e `ADMIN_TOKEN`: `openssl rand -hex 32` cada um. Fora do sandbox o serviço recusa
+  tokens com menos de 32 caracteres, iguais entre si ou com o valor de exemplo.
+- `POSTGRES_PASSWORD` (superusuário, só cria o usuário do app na primeira subida) e `APP_DB_PASSWORD`
+  (usuário `donations_app`, sem superusuário, dono só do banco `donations`): `openssl rand -hex 24`.
+  O compose não sobe sem os dois.
+- O script `deploy/postgres-init/01-app-role.sh` só roda num volume novo do Postgres. Um volume criado
+  antes desta mudança ainda tem o app como superusuário; como o modo real ainda não foi usado, o mais
+  simples é recriar: `docker compose -p donation-live down -v` (apaga os dados do modo real).
+- `make up` baixa a versão mais nova das imagens fixadas (`postgres:16.16`, `golang:1.27.5`,
+  `alpine:3.25`, `caddy:2.11.9`) antes de subir.
+
 ## Testes
 
 ```sh
