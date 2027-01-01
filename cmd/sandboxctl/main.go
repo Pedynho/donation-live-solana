@@ -214,14 +214,13 @@ type overlay struct {
 func connectOverlay(ctx context.Context, o opts) (*overlay, error) {
 	u, _ := url.Parse(o.api)
 	u.Scheme = strings.Replace(u.Scheme, "http", "ws", 1)
-	u.Path = "/overlay/ws"
-	u.RawQuery = "token=" + url.QueryEscape(o.overlayToken)
+	u.Path = "/overlay/ws" // the token goes in hello, not in the URL
 	conn, _, err := websocket.Dial(ctx, u.String(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("overlay websocket: %w", err)
 	}
 	conn.SetReadLimit(1 << 20)
-	if err := wsjson.Write(ctx, conn, map[string]any{"type": "hello", "version": 1}); err != nil {
+	if err := wsjson.Write(ctx, conn, map[string]any{"type": "hello", "version": 1, "token": o.overlayToken}); err != nil {
 		return nil, err
 	}
 	return &overlay{conn: conn}, nil

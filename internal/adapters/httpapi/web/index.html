@@ -52,8 +52,9 @@ function show(m) {
 }
 function connect() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  ws = new WebSocket(`${proto}://${location.host}/overlay/ws?token=${encodeURIComponent($("token").value)}`);
-  ws.onopen = () => { log("conectado"); send({ type: "hello", lastEndedAlertId: lastEnded || undefined }); };
+  ws = new WebSocket(`${proto}://${location.host}/overlay/ws`);
+  // the token goes in the first message, not in the URL
+  ws.onopen = () => { log("conectado"); ws.send(JSON.stringify({ type: "hello", version: 1, token: $("token").value, lastEndedAlertId: lastEnded || undefined })); };
   ws.onclose = () => { log("desconectado, tentando de novo em 2 s"); setTimeout(connect, 2000); };
   ws.onmessage = (ev) => {
     const m = JSON.parse(ev.data);

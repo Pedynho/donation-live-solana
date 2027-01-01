@@ -5,14 +5,25 @@ o overlay desenha, toca o áudio e avisa quando terminou. Tudo em JSON, uma mens
 
 ## Conexão
 
-`wss://<domínio>/overlay/ws?token=<OVERLAY_TOKEN>` (no sandbox: `ws://localhost:8080/overlay/ws?token=sandbox-overlay`).
-Token errado recebe HTTP 401. O overlay reconecta sozinho com espera crescente (1 s, 2 s, 4 s, até 30 s).
+`wss://<domínio>/overlay/ws` (no sandbox: `ws://localhost:8080/overlay/ws`). Fora do sandbox o
+backend só existe em HTTPS, então o overlay deve usar `wss://`; `ws://` só para `localhost`/`127.0.0.1`.
+
+O token vai de preferência no `hello` (campo `token`), para não aparecer na URL, nas configurações do
+OBS nem em logs de proxy. Sem `?token=` na URL, o backend espera o `hello` com o token certo por 3 s;
+token errado, ausente ou primeira mensagem que não é `hello` fecha a conexão com código **1008**
+(`invalid overlay token`). Quem ficar calado é desconectado.
+
+Ainda aceito, por compatibilidade: `wss://<domínio>/overlay/ws?token=<OVERLAY_TOKEN>`; token errado
+na URL recebe HTTP 401 antes do upgrade.
+
+O overlay reconecta sozinho com espera crescente (1 s, 2 s, 4 s, até 30 s). Depois de um 1008 não
+adianta reconectar com o mesmo token: mostrar o erro.
 
 ## Overlay → backend
 
 | type | campos | quando |
 |---|---|---|
-| `hello` | `version: 1`, `lastEndedAlertId` (opcional) | logo ao conectar. Se `lastEndedAlertId` for o alerta que o backend ainda considera tocando, o backend o marca como tocado e não reenvia. |
+| `hello` | `version: 1`, `token` (obrigatório se a URL não tiver `?token=`), `lastEndedAlertId` (opcional) | logo ao conectar, sempre a primeira mensagem. Se `lastEndedAlertId` for o alerta que o backend ainda considera tocando, o backend o marca como tocado e não reenvia. |
 | `alert.started` | `alertId` | quando o card aparece. Reinicia o tempo limite. |
 | `alert.ended` | `alertId` | quando o card some. É o que libera o próximo alerta. |
 | `alert.error` | `alertId`, `reason` | informativo: o backend registra e **continua esperando** `alert.ended` ou o tempo limite. `reason` é texto livre; valores conhecidos: `audio_error`, `audio_blocked`, `audio_cut`. |
@@ -39,13 +50,16 @@ Toda mensagem leva `version: 1`; mensagem sem `version` é lida como versão 1.
 ```
 
 - `amount.display` sempre vem (pt-BR, vírgula decimal). `value` usa ponto.
-- `donorName` até 30 caracteres, `message` até 200, já moderados. Mostrar sempre como texto puro.
+- `donorName` até 30 caracteres, `message` até 200, já moderados e limpos (sem caracteres invisíveis
+  nem de controle, além de quebra de linha). Links, @perfis, e-mails e telefones chegam como `***`.
+  Mostrar sempre como texto puro.
 - Doação anônima (sem referência, ou paga em outra moeda): `donorName: null` e `message: null`.
 - Doação com nome e sem mensagem: `message: ""`.
 - `audio` é `null` só quando a voz falhou no Google e no Piper.
 - `mime` vem `audio/wav` no MVP (Google em LINEAR16, Piper e voz falsa do sandbox geram WAV).
 - `tier` é `default` por enquanto.
-- O áudio é servido com `Access-Control-Allow-Origin: *` e cache de um ano.
+- O áudio é servido com `Access-Control-Allow-Origin: *` e cache de uma hora, e é apagado depois de
+  7 dias (`AUDIO_RETENTION`).
 
 ### `alert.skip`
 

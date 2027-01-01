@@ -25,7 +25,9 @@ type Listener interface {
 	AlertError(id, reason string)
 }
 
-// Hub accepts overlay connections on /overlay/ws?token=… and broadcasts to them.
+// Hub accepts overlay connections on /overlay/ws and broadcasts to them. The overlay proves it has
+// the token either in the URL (?token=…) or, preferably, in its first message ({"type":"hello",
+// "token":…}), which keeps the token out of URLs, OBS settings and proxy logs.
 type Hub struct {
 	Token        string
 	Listener     Listener
@@ -81,10 +83,15 @@ func (h *Hub) SendSkip(_ context.Context, id string) error {
 	return nil
 }
 
+func (h *Hub) validToken(tok string) bool {
+	return h.Token != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(h.Token)) == 1
+}
+
 // ServeHTTP upgrades the connection after checking the token.
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	tok := r.URL.Query().Get("token")
-	if h.Token == "" || subtle.ConstantTimeCompare([]byte(tok), []byte(h.Token)) != 1 {
+	tokenInURL := tok != ""
+	if h.Token == "" || (tokenInURL && !h.validToken(tok)) {
 		http.Error(w, "invalid overlay token", http.StatusUnauthorized)
 		return
 	}
@@ -100,12 +107,18 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	lastEnded := ""
 	helloCtx, helloCancel := context.WithTimeout(ctx, h.HelloTimeout)
 	var first InMsg
-	if err := wsjson.Read(helloCtx, conn, &first); err == nil && first.Type == "hello" {
+	helloErr := wsjson.Read(helloCtx, conn, &first)
+	helloCancel()
+	if !tokenInURL && (helloErr != nil || first.Type != "hello" || !h.validToken(first.Token)) {
+		h.Log.Warn("overlay rejected: no valid token in the URL or in hello")
+		conn.Close(websocket.StatusPolicyViolation, "invalid overlay token")
+		return
+	}
+	if helloErr == nil && first.Type == "hello" {
 		lastEnded = first.LastEndedAlertID
-	} else if err == nil {
+	} else if helloErr == nil {
 		h.Log.Warn("overlay did not start with hello", "type", first.Type)
 	}
-	helloCancel()
 	if ctx.Err() != nil {
 		return
 	}

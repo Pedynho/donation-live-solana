@@ -98,7 +98,7 @@ e alerta (outbox) numa transação só, com a assinatura como chave única → o
 | POST | `/api/admin/alerts/test` | alerta de teste (Bearer `ADMIN_TOKEN`) |
 | POST | `/api/admin/alerts/{id}/skip` | pula o alerta (Bearer `ADMIN_TOKEN`) |
 | GET | `/api/admin/alerts` | alertas na fila (Bearer `ADMIN_TOKEN`) |
-| GET | `/overlay/ws?token=` | WebSocket do overlay ([contrato](docs/overlay-contract.md)) |
+| GET | `/overlay/ws` | WebSocket do overlay, token no `hello` ([contrato](docs/overlay-contract.md)) |
 | GET | `/overlay/test/` | página simples que escuta o WebSocket (só no sandbox) |
 | GET | `/audio/{arquivo}` | áudio dos alertas |
 | GET | `/healthz` | saúde |
