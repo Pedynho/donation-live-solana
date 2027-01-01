@@ -6,6 +6,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -70,6 +71,9 @@ func ParseAmount(asset Asset, s string) (Amount, error) {
 	if err != nil {
 		return Amount{}, ErrInvalidAmount
 	}
+	if w > (math.MaxInt64-f)/pow10(dec) { // w*10^dec+f would overflow int64
+		return Amount{}, fmt.Errorf("%w: too large", ErrInvalidAmount)
+	}
 	units := w*pow10(dec) + f
 	if units <= 0 {
 		return Amount{}, ErrInvalidAmount
@@ -101,6 +105,15 @@ func (a Amount) Value() string {
 // Display is the pt-BR text shown and spoken ("0,5 SOL").
 func (a Amount) Display() string {
 	return strings.Replace(a.Value(), ".", ",", 1) + " " + string(a.Asset)
+}
+
+// MaxDonationWhole is the largest charge accepted, in whole units of the asset (finding 10).
+const MaxDonationWhole = 1_000_000
+
+// MaxAmount is the largest charge for the asset.
+func MaxAmount(asset Asset) Amount {
+	dec, _ := asset.Decimals()
+	return Amount{Asset: asset, Units: MaxDonationWhole * pow10(dec)}
 }
 
 // Minimums holds the smallest amount per asset that produces an alert.

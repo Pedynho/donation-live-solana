@@ -1,6 +1,9 @@
 package domain
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestParseAmount(t *testing.T) {
 	cases := []struct {
@@ -63,5 +66,31 @@ func TestMinimums(t *testing.T) {
 	}
 	if m.Allows(Amount{USDC, 4_999_999}) || !m.Allows(Amount{USDC, 5_000_000}) {
 		t.Fatal("USDC minimum is 5")
+	}
+}
+
+// Finding 10 of docs/security-review-2027-01.md: w*10^dec overflowed int64, so 18446744074 SOL
+// became a charge of about 0.29 SOL.
+func TestParseAmountRejectsOverflow(t *testing.T) {
+	for _, in := range []string{"18446744074", "9223372037", "9223372036.854775808", "99999999999999999999"} {
+		if a, err := ParseAmount(SOL, in); err == nil {
+			t.Errorf("%s SOL accepted as %d lamports", in, a.Units)
+		}
+	}
+	if a, err := ParseAmount(SOL, "9223372036.854775807"); err != nil || a.Units != 9223372036854775807 {
+		t.Fatalf("largest int64 amount: %v %v", a, err)
+	}
+}
+
+func TestChargeHasMaximum(t *testing.T) {
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	in := NewChargeInput{ID: "c", DonorName: "Ana", Reference: "r", Now: now, TTL: time.Minute}
+	in.Amount, _ = ParseAmount(USDC, "1000000.000001")
+	if _, err := NewCharge(in, DefaultMinimums()); !IsValidation(err) {
+		t.Fatalf("above the maximum must fail validation, got %v", err)
+	}
+	in.Amount, _ = ParseAmount(USDC, "1000000")
+	if _, err := NewCharge(in, DefaultMinimums()); err != nil {
+		t.Fatalf("maximum itself must pass: %v", err)
 	}
 }
