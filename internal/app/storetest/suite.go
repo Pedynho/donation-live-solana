@@ -128,6 +128,38 @@ func Run(t *testing.T, newStore func(t *testing.T) app.Store) {
 		}
 	})
 
+	// Finding 3: pending charges used to stay in the database forever.
+	t.Run("delete expired pending charges", func(t *testing.T) {
+		s := newStore(t)
+		old := charge(s, "old")   // expires t0+15m
+		paid := charge(s, "paid") // expires t0+15m but is paid
+		if _, err := s.RecordDonation(ctx, domain.Donation{Signature: "sig-paid-" + uniq, ChargeID: paid.ID,
+			StreamerID: "default", Amount: paid.Amount, CreatedAt: t0}, nil); err != nil {
+			t.Fatal(err)
+		}
+		fresh := domain.Charge{ID: "fresh" + uniq, StreamerID: "default", DonorName: "Bia", Message: "",
+			Amount: paid.Amount, Reference: "ref-fresh" + uniq, Status: domain.ChargePending,
+			CreatedAt: t0.Add(time.Hour), ExpiresAt: t0.Add(time.Hour + 15*time.Minute)}
+		if err := s.CreateCharge(ctx, fresh); err != nil {
+			t.Fatal(err)
+		}
+		n, err := s.DeleteExpiredCharges(ctx, t0.Add(30*time.Minute))
+		if err != nil || n != 1 {
+			t.Fatalf("deleted %d, err %v", n, err)
+		}
+		if _, err := s.GetCharge(ctx, old.ID); !errors.Is(err, app.ErrNotFound) {
+			t.Fatal("expired pending charge should be gone")
+		}
+		for _, id := range []string{paid.ID, fresh.ID} {
+			if _, err := s.GetCharge(ctx, id); err != nil {
+				t.Fatalf("%s must stay: %v", id, err)
+			}
+		}
+		if _, err := s.ChargeByReference(ctx, []string{old.Reference}); !errors.Is(err, app.ErrNotFound) {
+			t.Fatal("reference of a deleted charge must not be found")
+		}
+	})
+
 	t.Run("below minimum donation without alert", func(t *testing.T) {
 		s := newStore(t)
 		sig := "sig-b-" + uniq

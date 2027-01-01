@@ -57,6 +57,33 @@ func do(t *testing.T, method, url, token, body string) (int, map[string]any) {
 	return resp.StatusCode, m
 }
 
+func TestChargeRouteIsRateLimited(t *testing.T) {
+	store := memory.New()
+	clock := apptest.NewClock(time.Date(2027, 1, 1, 20, 0, 0, 0, time.UTC))
+	st := app.DefaultSettings()
+	st.WalletAddress = "Wallet"
+	s := &Server{
+		Charges: &app.ChargeService{Store: store, IDs: &apptest.Seq{Prefix: "id"}, Refs: &apptest.Seq{Prefix: "Ref"},
+			Clock: clock, Settings: st, Filter: domain.NewModerationFilter(nil)},
+		Store: store, Settings: st, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		ChargeLimiter: &RateLimiter{PerMinute: 2},
+	}
+	srv := httptest.NewServer(s.Handler())
+	t.Cleanup(srv.Close)
+	body := `{"donorName":"Ana","asset":"SOL","amount":"1"}`
+	for i := 0; i < 2; i++ {
+		if code, m := do(t, "POST", srv.URL+"/api/charges", "", body); code != http.StatusCreated {
+			t.Fatalf("request %d: %d %v", i, code, m)
+		}
+	}
+	if code, m := do(t, "POST", srv.URL+"/api/charges", "", body); code != http.StatusTooManyRequests || m["code"] != "rate_limited" {
+		t.Fatalf("want 429 rate_limited, got %d %v", code, m)
+	}
+	if code, _ := do(t, "GET", srv.URL+"/api/config", "", ""); code != http.StatusOK {
+		t.Fatalf("other routes must not be limited: %d", code)
+	}
+}
+
 func TestChargeEndpoints(t *testing.T) {
 	srv := newServer(t)
 	code, body := do(t, "POST", srv.URL+"/api/charges", "", `{"donorName":"Fulano","message":"Salve","asset":"SOL","amount":"0.5"}`)

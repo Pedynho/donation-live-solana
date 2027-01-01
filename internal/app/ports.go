@@ -66,6 +66,8 @@ type RecordDonationResult struct{ Created bool }
 type Store interface {
 	CreateCharge(ctx context.Context, c domain.Charge) error
 	GetCharge(ctx context.Context, id string) (domain.Charge, error)
+	// DeleteExpiredCharges removes pending charges that expired before the given time.
+	DeleteExpiredCharges(ctx context.Context, expiredBefore time.Time) (int, error)
 	// ChargeByReference finds a charge that is not paid yet among the references.
 	ChargeByReference(ctx context.Context, references []string) (domain.Charge, error)
 

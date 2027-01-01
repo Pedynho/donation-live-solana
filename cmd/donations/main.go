@@ -95,13 +95,17 @@ func run() error {
 			Dispatcher: dispatcher, OnAlertQueued: preparer.Wake.Notify},
 		Store: store, Settings: st, AdminToken: cfg.AdminToken, Sandbox: cfg.Sandbox,
 		Audio: audio.Handler(), Overlay: hub, Log: log.With("component", "http"),
+		ChargeLimiter: &httpapi.RateLimiter{PerMinute: cfg.ChargeRateLimit, TrustProxy: cfg.TrustProxy},
 	}
-	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: api.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	janitor := &app.Janitor{Store: store, Clock: clock, ChargeRetention: st.ChargeRetention,
+		Log: log.With("component", "janitor")}
+	srv := newHTTPServer(cfg.HTTPAddr, api.Handler(), defaultHTTPTimeouts)
 
 	go dispatcher.Run(ctx)
 	go preparer.Run(ctx, 5*time.Second)
 	go ingestor.RunWorkers(ctx, 4)
 	go ingestor.RunReconciler(ctx, cfg.ReconcileInterval)
+	go janitor.Run(ctx, time.Hour)
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)

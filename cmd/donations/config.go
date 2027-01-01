@@ -32,6 +32,8 @@ type Config struct {
 	AdminToken        string
 	BlockedWords      []string
 	LogLevel          string
+	ChargeRateLimit   int  // POST /api/charges per minute per client; 0 turns the limit off
+	TrustProxy        bool // read the client IP from X-Forwarded-For (only behind Caddy)
 	Settings          app.Settings
 }
 
@@ -98,6 +100,16 @@ func LoadConfig() (Config, error) {
 		}
 	}
 	c.ReconcileInterval = envDuration("RECONCILE_INTERVAL", 30*time.Second, &errs)
+	c.TrustProxy, _ = strconv.ParseBool(env("TRUST_PROXY", "false"))
+	c.ChargeRateLimit = 10
+	if v := env("CHARGE_RATE_LIMIT", ""); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			errs = append(errs, errors.New("CHARGE_RATE_LIMIT must be a number of charges per minute (0 turns it off)"))
+		}
+		c.ChargeRateLimit = n
+	}
+	st.ChargeRetention = envDuration("CHARGE_RETENTION", st.ChargeRetention, &errs)
 
 	st.StreamerID = env("STREAMER_ID", st.StreamerID)
 	st.LiveLabel = env("LIVE_LABEL", st.LiveLabel)

@@ -118,6 +118,15 @@ func (s *Store) GetCharge(ctx context.Context, id string) (domain.Charge, error)
 	return scanCharge(s.DB.QueryRow(ctx, `SELECT `+chargeCols+` FROM charges WHERE id=$1`, id))
 }
 
+func (s *Store) DeleteExpiredCharges(ctx context.Context, before time.Time) (int, error) {
+	tag, err := s.DB.Exec(ctx, `DELETE FROM charges WHERE status = 'pending' AND expires_at < $1
+		AND NOT EXISTS (SELECT 1 FROM donations d WHERE d.charge_id = charges.id)`, before)
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
+}
+
 func (s *Store) ChargeByReference(ctx context.Context, refs []string) (domain.Charge, error) {
 	return scanCharge(s.DB.QueryRow(ctx, `SELECT `+chargeCols+` FROM charges WHERE reference = ANY($1) AND status <> 'paid' ORDER BY created_at LIMIT 1`, refs))
 }

@@ -28,6 +28,8 @@ services:
       DATABASE_URL: postgres://donations:${POSTGRES_PASSWORD:-donations}@db:5432/donations?sslmode=disable
       AUDIO_DIR: /data/audio
       PUBLIC_BASE_URL: https://${DOMAIN:-localhost}
+      # Requests reach the app through Caddy, which sets X-Forwarded-For to the client IP.
+      TRUST_PROXY: "true"
     ports:
       - "127.0.0.1:${APP_PORT:-8080}:8080"
     volumes:

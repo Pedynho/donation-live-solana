@@ -5,6 +5,7 @@ import (
 	"context"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/Pedynho/donation-live-solana/internal/app"
 	"github.com/Pedynho/donation-live-solana/internal/domain"
@@ -44,6 +45,20 @@ func (s *Store) GetCharge(_ context.Context, id string) (domain.Charge, error) {
 		return domain.Charge{}, app.ErrNotFound
 	}
 	return c, nil
+}
+
+func (s *Store) DeleteExpiredCharges(_ context.Context, before time.Time) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for id, c := range s.charges {
+		if c.Status == domain.ChargePending && c.ExpiresAt.Before(before) {
+			delete(s.charges, id)
+			delete(s.byRef, c.Reference)
+			n++
+		}
+	}
+	return n, nil
 }
 
 func (s *Store) ChargeByReference(_ context.Context, refs []string) (domain.Charge, error) {

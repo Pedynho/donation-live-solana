@@ -31,6 +31,8 @@ type Server struct {
 	Audio      http.Handler
 	Overlay    http.Handler
 	Log        *slog.Logger
+	// ChargeLimiter limits POST /api/charges per client; nil means no limit.
+	ChargeLimiter *RateLimiter
 }
 
 // Handler returns the router.
@@ -40,7 +42,7 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "sandbox": s.Sandbox})
 	})
 	mux.HandleFunc("GET /api/config", s.config)
-	mux.HandleFunc("POST /api/charges", s.createCharge)
+	mux.Handle("POST /api/charges", s.ChargeLimiter.Wrap(http.HandlerFunc(s.createCharge)))
 	mux.HandleFunc("GET /api/charges/{id}", s.getCharge)
 	mux.HandleFunc("POST /api/admin/alerts/test", s.admin(s.testAlert))
 	mux.HandleFunc("POST /api/admin/alerts/{id}/skip", s.admin(s.skipAlert))

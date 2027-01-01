@@ -32,6 +32,7 @@ services:
       OVERLAY_TOKEN: sandbox-overlay
       ADMIN_TOKEN: sandbox-admin
       LIVE_LABEL: Live sandbox
+      CHARGE_RATE_LIMIT: "120"
 
   sandboxctl:
     image: donation-live-solana:local

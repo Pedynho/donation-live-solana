@@ -20,6 +20,8 @@ type Settings struct {
 	FinalityRetry   time.Duration
 	// MinCardMs is the minimum time the overlay keeps a card on screen (contract point 3).
 	MinCardMs int
+	// ChargeRetention is how long an expired pending charge is kept before the janitor deletes it.
+	ChargeRetention time.Duration
 	// Grace is added to the card time before the dispatcher gives up waiting for alert.ended.
 	Grace time.Duration
 }
@@ -35,6 +37,7 @@ func DefaultSettings() Settings {
 		FinalityRetry:   2 * time.Second,
 		MinCardMs:       6000,
 		Grace:           5 * time.Second,
+		ChargeRetention: 7 * 24 * time.Hour,
 		USDCMint:        "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
 	}
 }
