@@ -1,0 +1,159 @@
+// Package storetest is a contract test suite every app.Store adapter must pass.
+package storetest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Pedynho/donation-live-solana/internal/app"
+	"github.com/Pedynho/donation-live-solana/internal/domain"
+)
+
+// Run executes the suite. newStore must return an empty store; prefix keeps ids unique per run.
+func Run(t *testing.T, newStore func(t *testing.T) app.Store) {
+	ctx := context.Background()
+	t0 := time.Date(2027, 1, 1, 20, 0, 0, 0, time.UTC)
+	uniq := fmt.Sprintf("%d", time.Now().UnixNano())
+
+	charge := func(s app.Store, id string) domain.Charge {
+		c := domain.Charge{ID: id + uniq, StreamerID: "default", DonorName: "Fulano", Message: "oi",
+			Amount: domain.Amount{Asset: domain.SOL, Units: 500_000_000}, Reference: "ref-" + id + uniq,
+			Status: domain.ChargePending, CreatedAt: t0, ExpiresAt: t0.Add(15 * time.Minute)}
+		if err := s.CreateCharge(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	alert := func(id, sig string, at time.Time) domain.Alert {
+		return domain.Alert{ID: id + uniq, StreamerID: "default", Signature: sig, DonorName: "Fulano", Message: "oi",
+			Amount: domain.Amount{Asset: domain.SOL, Units: 500_000_000}, Tier: "default",
+			Status: domain.AlertQueued, CreatedAt: at, UpdatedAt: at}
+	}
+
+	t.Run("charge by reference", func(t *testing.T) {
+		s := newStore(t)
+		c := charge(s, "c1")
+		got, err := s.ChargeByReference(ctx, []string{"x", c.Reference, "y"})
+		if err != nil || got.ID != c.ID || got.Amount != c.Amount || !got.ExpiresAt.Equal(c.ExpiresAt) {
+			t.Fatalf("%+v %v", got, err)
+		}
+		if _, err := s.ChargeByReference(ctx, []string{"nope"}); !errors.Is(err, app.ErrNotFound) {
+			t.Fatalf("want ErrNotFound, got %v", err)
+		}
+		if _, err := s.GetCharge(ctx, "missing"); !errors.Is(err, app.ErrNotFound) {
+			t.Fatalf("want ErrNotFound, got %v", err)
+		}
+	})
+
+	t.Run("record donation is atomic and idempotent", func(t *testing.T) {
+		s := newStore(t)
+		c := charge(s, "c2")
+		sig := "sig-a-" + uniq
+		d := domain.Donation{Signature: sig, ChargeID: c.ID, StreamerID: "default", DonorName: "Fulano", Message: "oi",
+			Amount: domain.Amount{Asset: domain.SOL, Units: 500_000_000}, Slot: 7, CreatedAt: t0.Add(time.Minute)}
+		a := alert("a1", sig, t0)
+		var wg sync.WaitGroup
+		created := make(chan bool, 5)
+		for i := 0; i < 5; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				r, err := s.RecordDonation(ctx, d, &a)
+				if err != nil {
+					t.Error(err)
+				}
+				created <- r.Created
+			}()
+		}
+		wg.Wait()
+		close(created)
+		n := 0
+		for c := range created {
+			if c {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Fatalf("want exactly one created, got %d", n)
+		}
+		got, _ := s.GetCharge(ctx, c.ID)
+		if got.Status != domain.ChargePaid || got.Signature != sig || got.PaidAt == nil {
+			t.Fatalf("charge %+v", got)
+		}
+		if ok, _ := s.DonationExists(ctx, sig); !ok {
+			t.Fatal("donation missing")
+		}
+		dd, err := s.GetDonation(ctx, sig)
+		if err != nil || dd.ChargeID != c.ID || dd.Slot != 7 {
+			t.Fatalf("%+v %v", dd, err)
+		}
+		q, _ := s.AlertsByStatus(ctx, domain.AlertQueued, 0)
+		if len(q) != 1 || q[0].ID != a.ID || q[0].Signature != sig {
+			t.Fatalf("alerts %+v", q)
+		}
+	})
+
+	t.Run("below minimum donation without alert", func(t *testing.T) {
+		s := newStore(t)
+		sig := "sig-b-" + uniq
+		r, err := s.RecordDonation(ctx, domain.Donation{Signature: sig, StreamerID: "default", Anonymous: true, BelowMinimum: true,
+			Amount: domain.Amount{Asset: domain.USDC, Units: 1}, CreatedAt: t0}, nil)
+		if err != nil || !r.Created {
+			t.Fatal(err)
+		}
+		if q, _ := s.AlertsByStatus(ctx, domain.AlertQueued, 0); len(q) != 0 {
+			t.Fatal("no alert expected")
+		}
+	})
+
+	t.Run("alert compare-and-set and order", func(t *testing.T) {
+		s := newStore(t)
+		a2 := alert("a2", "", t0.Add(2*time.Second))
+		a1 := alert("a1", "", t0.Add(time.Second))
+		a1.Test, a2.Test = true, true
+		for _, a := range []domain.Alert{a2, a1} {
+			if err := s.CreateAlert(ctx, a); err != nil {
+				t.Fatal(err)
+			}
+		}
+		q, _ := s.AlertsByStatus(ctx, domain.AlertQueued, 0)
+		if len(q) != 2 || q[0].ID != a1.ID {
+			t.Fatalf("order %+v", q)
+		}
+		if l, _ := s.AlertsByStatus(ctx, domain.AlertQueued, 1); len(l) != 1 {
+			t.Fatal("limit not applied")
+		}
+		a1.Status = domain.AlertReady
+		a1.Audio = &domain.Audio{URL: "u", Mime: "audio/wav", DurationMs: 1234}
+		if err := s.UpdateAlert(ctx, a1, domain.AlertQueued); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.UpdateAlert(ctx, a1, domain.AlertQueued); !errors.Is(err, app.ErrConflict) {
+			t.Fatalf("want ErrConflict, got %v", err)
+		}
+		got, _ := s.GetAlert(ctx, a1.ID)
+		if got.Status != domain.AlertReady || got.Audio == nil || got.Audio.DurationMs != 1234 || !got.Test {
+			t.Fatalf("%+v", got)
+		}
+		if _, err := s.GetAlert(ctx, "missing"); !errors.Is(err, app.ErrNotFound) {
+			t.Fatal("want ErrNotFound")
+		}
+	})
+
+	t.Run("cursors", func(t *testing.T) {
+		s := newStore(t)
+		addr := "addr-" + uniq
+		if c, _ := s.GetCursor(ctx, addr); c != "" {
+			t.Fatal("empty cursor expected")
+		}
+		_ = s.SetCursor(ctx, addr, "s1")
+		_ = s.SetCursor(ctx, addr, "s2")
+		if c, _ := s.GetCursor(ctx, addr); c != "s2" {
+			t.Fatalf("got %q", c)
+		}
+	})
+}

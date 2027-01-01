@@ -1,0 +1,37 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "slot": 301234567,
+    "blockTime": 1798833600,
+    "meta": {
+      "err": null,
+      "fee": 5000,
+      "preBalances": [1000000000, 2039280, 2039280, 0, 934087680],
+      "postBalances": [999995000, 2039280, 2039280, 0, 934087680],
+      "preTokenBalances": [
+        {"accountIndex": 1, "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "owner": "Payer11111111111111111111111111111111111111", "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "uiTokenAmount": {"amount": "50000000", "decimals": 6, "uiAmount": 50.0, "uiAmountString": "50"}},
+        {"accountIndex": 2, "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "owner": "WaLLet1111111111111111111111111111111111111", "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "uiTokenAmount": {"amount": "0", "decimals": 6, "uiAmount": null, "uiAmountString": "0"}}
+      ],
+      "postTokenBalances": [
+        {"accountIndex": 1, "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "owner": "Payer11111111111111111111111111111111111111", "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "uiTokenAmount": {"amount": "40000000", "decimals": 6, "uiAmount": 40.0, "uiAmountString": "40"}},
+        {"accountIndex": 2, "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "owner": "WaLLet1111111111111111111111111111111111111", "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "uiTokenAmount": {"amount": "10000000", "decimals": 6, "uiAmount": 10.0, "uiAmountString": "10"}}
+      ],
+      "logMessages": []
+    },
+    "transaction": {
+      "signatures": ["SigUSDC"],
+      "message": {
+        "accountKeys": [
+          {"pubkey": "Payer11111111111111111111111111111111111111", "signer": true, "writable": true, "source": "transaction"},
+          {"pubkey": "PayerATA111111111111111111111111111111111111", "signer": false, "writable": true, "source": "transaction"},
+          {"pubkey": "WaLLetUSDC111111111111111111111111111111111", "signer": false, "writable": true, "source": "transaction"},
+          {"pubkey": "Ref1111111111111111111111111111111111111111", "signer": false, "writable": false, "source": "transaction"},
+          {"pubkey": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "signer": false, "writable": false, "source": "transaction"}
+        ],
+        "instructions": []
+      }
+    },
+    "version": 0
+  }
+}

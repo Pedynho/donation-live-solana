@@ -1,0 +1,39 @@
+# Live mode: real Solana RPC (Helius) and real voices. Needs a .env (copy .env.example).
+# Sandbox mode adds docker-compose.sandbox.yml on top (make sandbox).
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: donations
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-donations}
+      POSTGRES_DB: donations
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U donations -d donations"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  app:
+    build: .
+    image: donation-live-solana:local
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      STORE: postgres
+      DATABASE_URL: postgres://donations:${POSTGRES_PASSWORD:-donations}@db:5432/donations?sslmode=disable
+      AUDIO_DIR: /data/audio
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    volumes:
+      - audio:/data/audio
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  audio:

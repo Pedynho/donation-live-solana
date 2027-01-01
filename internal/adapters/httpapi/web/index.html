@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Teste do overlay (sandbox)</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem; background: #111; color: #eee; }
+  input, button { font-size: 1rem; padding: .4rem .6rem; }
+  #card { margin-top: 1.5rem; padding: 1.2rem 1.5rem; border-radius: 12px; background: #2a2340; max-width: 520px; display: none; }
+  #card .name { font-size: 1.4rem; font-weight: 700; }
+  #card .amount { color: #9df59d; font-weight: 700; }
+  #card .msg { margin-top: .5rem; white-space: pre-wrap; }
+  #log { margin-top: 1.5rem; font: 12px/1.4 monospace; color: #aaa; white-space: pre-wrap; max-height: 40vh; overflow: auto; }
+  .note { color: #888; font-size: .9rem; }
+</style>
+</head>
+<body>
+<h1>Teste do overlay</h1>
+<p class="note">Página simples para validar o WebSocket. O overlay de verdade é do programador-react.
+O áudio só toca depois de um clique na página (regra do navegador).</p>
+<label>Token do overlay <input id="token" value="sandbox-overlay" size="24"></label>
+<button id="connect">Conectar</button>
+<label><input type="checkbox" id="autoend" checked> mandar alert.ended quando o áudio acabar</label>
+<div id="card"><div><span class="name"></span> doou <span class="amount"></span></div><div class="msg"></div></div>
+<div id="log"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const log = (...a) => { $("log").textContent = new Date().toLocaleTimeString() + " " + a.join(" ") + "\n" + $("log").textContent; };
+let ws, audio, played = new Set(), lastEnded = localStorage.getItem("lastEnded") || "";
+function send(o) { o.version = 1; ws && ws.readyState === 1 && ws.send(JSON.stringify(o)); log("→", JSON.stringify(o)); }
+function hide(id) {
+  $("card").style.display = "none";
+  if (audio) { audio.pause(); audio = null; }
+  if (id) { lastEnded = id; localStorage.setItem("lastEnded", id); }
+}
+function show(m) {
+  if (played.has(m.alertId)) { log("ignorando alerta repetido", m.alertId); return; }
+  played.add(m.alertId);
+  // plain text only, never HTML
+  $("card").querySelector(".name").textContent = m.donorName ?? "Doação anônima";
+  $("card").querySelector(".amount").textContent = m.amount.display;
+  $("card").querySelector(".msg").textContent = m.message ?? "";
+  $("card").style.display = "block";
+  send({ type: "alert.started", alertId: m.alertId });
+  const minMs = Math.max(m.audio ? m.audio.durationMs : 0, 6000);
+  const end = () => { if (!$("autoend").checked) return; hide(m.alertId); send({ type: "alert.ended", alertId: m.alertId }); };
+  if (m.audio) {
+    audio = new Audio(m.audio.url);
+    audio.play().catch((e) => { log("áudio bloqueado:", e.message); send({ type: "alert.error", alertId: m.alertId, reason: "audio_blocked" }); });
+  }
+  setTimeout(end, minMs);
+}
+function connect() {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  ws = new WebSocket(`${proto}://${location.host}/overlay/ws?token=${encodeURIComponent($("token").value)}`);
+  ws.onopen = () => { log("conectado"); send({ type: "hello", lastEndedAlertId: lastEnded || undefined }); };
+  ws.onclose = () => { log("desconectado, tentando de novo em 2 s"); setTimeout(connect, 2000); };
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.type === "ping") { ws.send(JSON.stringify({ type: "pong", version: 1 })); return; }
+    log("←", ev.data);
+    if (m.type === "alert.play") show(m);
+    if (m.type === "alert.skip") hide(m.alertId);
+  };
+}
+$("connect").onclick = () => { $("connect").disabled = true; connect(); };
+</script>
+</body>
+</html>
