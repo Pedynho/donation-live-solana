@@ -82,7 +82,13 @@ func (w *world) minimums(usdc, sol string) error {
 	return nil
 }
 
+// overlayConnected sends the hello event only on a real (re)connection: an extra hello while an
+// alert plays makes the dispatcher resend it (as it should for a reloaded page), which made the
+// scenarios flaky when the background step raced with the first alert.
 func (w *world) overlayConnected() error {
+	if w.sender.Connected() {
+		return nil
+	}
 	w.sender.SetConnected(true)
 	w.disp.OverlayConnected("")
 	return nil
