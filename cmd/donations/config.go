@@ -146,6 +146,9 @@ func LoadConfig() (Config, error) {
 	if c.OverlayToken == "" || c.AdminToken == "" {
 		errs = append(errs, errors.New("OVERLAY_TOKEN and ADMIN_TOKEN are required outside the sandbox"))
 	}
+	if !sandbox {
+		errs = append(errs, checkSecrets(c)...)
+	}
 	switch c.Store {
 	case "postgres":
 		if c.DatabaseURL == "" {
@@ -166,4 +169,56 @@ func LoadConfig() (Config, error) {
 		}
 	}
 	return c, errors.Join(errs...)
+}
+
+// MinTokenLength is the shortest OVERLAY_TOKEN or ADMIN_TOKEN accepted outside the sandbox
+// (openssl rand -hex 32 gives 64 characters).
+const MinTokenLength = 32
+
+// MinDBPasswordLength is the shortest database password accepted outside the sandbox.
+const MinDBPasswordLength = 16
+
+// weakSecret reports why a secret is not acceptable, or "" if it is. It never returns the value.
+func weakSecret(v string, min int) string {
+	low := strings.ToLower(v)
+	switch {
+	case strings.Contains(low, "change-me") || strings.Contains(low, "changeme"):
+		return "still has the example value from .env.example"
+	case strings.Contains(low, "sandbox"):
+		return "is a sandbox value"
+	case len(v) < min:
+		return fmt.Sprintf("must have at least %d characters", min)
+	}
+	return ""
+}
+
+// checkSecrets rejects example, sandbox and short tokens and database passwords (finding 7 of
+// docs/security-review-2027-01.md). Generate with: openssl rand -hex 32
+func checkSecrets(c Config) []error {
+	var errs []error
+	for name, v := range map[string]string{"OVERLAY_TOKEN": c.OverlayToken, "ADMIN_TOKEN": c.AdminToken} {
+		if v == "" {
+			continue
+		}
+		if why := weakSecret(v, MinTokenLength); why != "" {
+			errs = append(errs, fmt.Errorf("%s %s (generate one with: openssl rand -hex 32)", name, why))
+		}
+	}
+	if c.OverlayToken != "" && c.OverlayToken == c.AdminToken {
+		errs = append(errs, errors.New("OVERLAY_TOKEN and ADMIN_TOKEN must be different"))
+	}
+	if c.Store == "postgres" && c.DatabaseURL != "" {
+		u, err := url.Parse(c.DatabaseURL)
+		if err != nil {
+			errs = append(errs, errors.New("DATABASE_URL is not a valid URL"))
+		} else {
+			pw, _ := u.User.Password()
+			if pw == u.User.Username() {
+				errs = append(errs, errors.New("database password (POSTGRES_PASSWORD) must not be the user name or empty"))
+			} else if why := weakSecret(pw, MinDBPasswordLength); why != "" {
+				errs = append(errs, fmt.Errorf("database password (POSTGRES_PASSWORD) %s", why))
+			}
+		}
+	}
+	return errs
 }

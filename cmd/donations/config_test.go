@@ -57,3 +57,41 @@ func TestSandboxAllowsHTTP(t *testing.T) {
 		t.Fatalf("sandbox must accept http: %v", err)
 	}
 }
+
+// Finding 7: the example values from .env.example and short tokens must not start the service.
+func TestLiveConfigRejectsWeakSecrets(t *testing.T) {
+	cases := map[string][2]string{
+		"example overlay token": {"OVERLAY_TOKEN", "change-me-long-random"},
+		"example admin token":   {"ADMIN_TOKEN", "change-me-long-random-change-me-long-random"},
+		"short admin token":     {"ADMIN_TOKEN", "abc123"},
+		"sandbox token":         {"OVERLAY_TOKEN", "sandbox-overlay-sandbox-overlay-sandbox"},
+		"same token twice":      {"ADMIN_TOKEN", strongA},
+		"default db password":   {"DATABASE_URL", "postgres://donations:donations@db:5432/donations"},
+		"example db password":   {"DATABASE_URL", "postgres://donations:change-me@db:5432/donations"},
+		"short db password":     {"DATABASE_URL", "postgres://donations:abc@db:5432/donations"},
+	}
+	for name, kv := range cases {
+		t.Run(name, func(t *testing.T) {
+			liveEnv(t)
+			t.Setenv(kv[0], kv[1])
+			_, err := LoadConfig()
+			if err == nil {
+				t.Fatalf("%s=%q accepted", kv[0], kv[1])
+			}
+			if strings.Contains(err.Error(), kv[1]) {
+				t.Fatalf("error must not echo the secret: %v", err)
+			}
+		})
+	}
+}
+
+func TestSandboxKeepsFixedTokens(t *testing.T) {
+	liveEnv(t)
+	t.Setenv("SANDBOX", "true")
+	t.Setenv("OVERLAY_TOKEN", "sandbox-overlay")
+	t.Setenv("ADMIN_TOKEN", "sandbox-admin")
+	t.Setenv("DATABASE_URL", "postgres://donations:donations@db:5432/donations")
+	if _, err := LoadConfig(); err != nil {
+		t.Fatalf("sandbox rejected: %v", err)
+	}
+}
