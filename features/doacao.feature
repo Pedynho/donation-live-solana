@@ -91,3 +91,8 @@ Funcionalidade: Doação em cripto vira alerta com voz na live
     Dado uma cobrança de "Fulano" de 1 SOL com a mensagem "p.o.r.r.a, entra em golpe.com"
     Quando a transação de 1 SOL com a referência da cobrança é finalizada
     Então a voz fala "Fulano doou 1 SOL: *********, entra em ***"
+
+  Cenário: Transação assinada pela própria carteira do streamer não vira doação
+    Quando a carteira do streamer assina uma transação que aumenta o próprio saldo em 2 SOL
+    Então o overlay não recebe alerta
+    E nenhuma doação é gravada para essa transação

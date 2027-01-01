@@ -31,6 +31,7 @@ const (
 	OutcomeNotDonation  Outcome = "not_a_donation"
 	OutcomeAlert        Outcome = "alert_queued"
 	OutcomeBelowMinimum Outcome = "below_minimum"
+	OutcomeOwnTx        Outcome = "signed_by_wallet"
 )
 
 func (h *TransactionHandler) log() *slog.Logger {
@@ -53,6 +54,13 @@ func (h *TransactionHandler) Handle(ctx context.Context, signature string) (Outc
 	}
 	if tx.Failed {
 		return OutcomeFailedTx, nil
+	}
+	// A transaction the wallet itself signed (a swap, closing a token account, unstaking) can add
+	// SOL to it, but it is the streamer moving their own money, not a donation (finding 8).
+	for _, s := range tx.Signers {
+		if s == h.Settings.WalletAddress {
+			return OutcomeOwnTx, nil
+		}
 	}
 	credits := h.credits(tx)
 	if len(credits) == 0 {

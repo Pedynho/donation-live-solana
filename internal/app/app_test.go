@@ -186,7 +186,7 @@ func TestIgnoresFailedAndOutgoingTransactions(t *testing.T) {
 	if out, _ := e.handler.Handle(context.Background(), "sigF"); out != app.OutcomeFailedTx {
 		t.Fatalf("failed tx: %s", out)
 	}
-	if out, _ := e.handler.Handle(context.Background(), "sigOut"); out != app.OutcomeNotDonation {
+	if out, _ := e.handler.Handle(context.Background(), "sigOut"); out != app.OutcomeOwnTx { // signed by the wallet
 		t.Fatalf("outgoing tx: %s", out)
 	}
 }

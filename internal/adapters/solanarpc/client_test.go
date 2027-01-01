@@ -49,6 +49,9 @@ func TestParsesUSDCTransfer(t *testing.T) {
 	if tx.Failed || tx.Slot != 301234567 || tx.BlockTime == nil || len(tx.AccountKeys) != 5 {
 		t.Fatalf("bad tx %+v", tx)
 	}
+	if len(tx.Signers) != 1 || tx.Signers[0] != "Payer11111111111111111111111111111111111111" {
+		t.Fatalf("signers %v", tx.Signers)
+	}
 	if tx.AccountKeys[3] != "Ref1111111111111111111111111111111111111111" {
 		t.Fatal("reference key missing")
 	}

@@ -44,6 +44,7 @@ type ChainTransaction struct {
 	BlockTime   *time.Time
 	Failed      bool
 	AccountKeys []string
+	Signers     []string // accounts that signed the transaction
 	SOLDeltas   map[string]int64 // lamport change per account
 	TokenDeltas []TokenDelta
 }

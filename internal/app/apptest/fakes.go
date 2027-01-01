@@ -98,14 +98,14 @@ func (c *Chain) RecentSignatures(_ context.Context, addr, before, until string, 
 func SOLTransfer(sig, payer, to string, lamports int64, refs ...string) *app.ChainTransaction {
 	keys := append([]string{payer, to}, refs...)
 	keys = append(keys, "11111111111111111111111111111111")
-	return &app.ChainTransaction{Signature: sig, AccountKeys: keys,
+	return &app.ChainTransaction{Signature: sig, AccountKeys: keys, Signers: []string{payer},
 		SOLDeltas: map[string]int64{payer: -lamports - 5000, to: lamports}}
 }
 
 // TokenTransfer builds an SPL transfer of units of mint to the owner's token account.
 func TokenTransfer(sig, payer, owner, ownerTokenAccount, mint string, units int64, refs ...string) *app.ChainTransaction {
 	keys := append([]string{payer, "payerATA", ownerTokenAccount}, refs...)
-	return &app.ChainTransaction{Signature: sig, AccountKeys: keys,
+	return &app.ChainTransaction{Signature: sig, AccountKeys: keys, Signers: []string{payer},
 		SOLDeltas: map[string]int64{payer: -5000},
 		TokenDeltas: []app.TokenDelta{
 			{Account: "payerATA", Owner: payer, Mint: mint, Delta: -units},

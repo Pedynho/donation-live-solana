@@ -99,22 +99,26 @@ func (c *Client) call(ctx context.Context, method string, params []any, out any)
 	return json.Unmarshal(r.Result, out)
 }
 
-// accountKey accepts both jsonParsed objects ({"pubkey": ...}) and plain strings.
-type accountKey string
+// accountKey accepts both jsonParsed objects ({"pubkey": ..., "signer": ...}) and plain strings.
+type accountKey struct {
+	Pubkey string
+	Signer bool
+}
 
 func (k *accountKey) UnmarshalJSON(b []byte) error {
 	var s string
 	if err := json.Unmarshal(b, &s); err == nil {
-		*k = accountKey(s)
+		*k = accountKey{Pubkey: s}
 		return nil
 	}
 	var o struct {
 		Pubkey string `json:"pubkey"`
+		Signer bool   `json:"signer"`
 	}
 	if err := json.Unmarshal(b, &o); err != nil {
 		return err
 	}
-	*k = accountKey(o.Pubkey)
+	*k = accountKey{Pubkey: o.Pubkey, Signer: o.Signer}
 	return nil
 }
 
@@ -166,8 +170,12 @@ func (c *Client) FinalizedTransaction(ctx context.Context, sig string) (*app.Cha
 
 func parseTransaction(sig string, r *txResult) (*app.ChainTransaction, error) {
 	keys := make([]string, 0, len(r.Transaction.Message.AccountKeys))
+	var signers []string
 	for _, k := range r.Transaction.Message.AccountKeys {
-		keys = append(keys, string(k))
+		keys = append(keys, k.Pubkey)
+		if k.Signer {
+			signers = append(signers, k.Pubkey)
+		}
 	}
 	// With base64/json encodings, v0 lookup-table addresses come in loadedAddresses; jsonParsed
 	// already lists them in accountKeys. Append only when the balances show keys are missing.
@@ -176,7 +184,7 @@ func parseTransaction(sig string, r *txResult) (*app.ChainTransaction, error) {
 		keys = append(keys, la.Readonly...)
 	}
 	tx := &app.ChainTransaction{
-		Signature: sig, Slot: r.Slot, AccountKeys: keys, SOLDeltas: map[string]int64{},
+		Signature: sig, Slot: r.Slot, AccountKeys: keys, Signers: signers, SOLDeltas: map[string]int64{},
 		Failed: len(r.Meta.Err) > 0 && string(r.Meta.Err) != "null",
 	}
 	if r.BlockTime != nil {
