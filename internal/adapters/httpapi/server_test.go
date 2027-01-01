@@ -122,8 +122,25 @@ func TestAdminEndpoints(t *testing.T) {
 	if code, _ := do(t, "POST", srv.URL+"/api/admin/alerts/"+a["id"].(string)+"/skip", "adm", ""); code != 409 {
 		t.Fatalf("second skip: %d", code)
 	}
-	resp, _ := http.Get(srv.URL + "/overlay/test/")
-	if resp.StatusCode != 200 {
-		t.Fatalf("test page %d", resp.StatusCode)
+}
+
+// Finding 11: the test page (with the sandbox token filled in) was served in live mode too.
+func TestOverlayTestPageOnlyInSandbox(t *testing.T) {
+	for _, sandbox := range []bool{false, true} {
+		s := &Server{Sandbox: sandbox, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+		srv := httptest.NewServer(s.Handler())
+		resp, err := http.Get(srv.URL + "/overlay/test/")
+		srv.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		want := http.StatusNotFound
+		if sandbox {
+			want = http.StatusOK
+		}
+		if resp.StatusCode != want {
+			t.Errorf("sandbox=%v: status %d, want %d", sandbox, resp.StatusCode, want)
+		}
 	}
 }

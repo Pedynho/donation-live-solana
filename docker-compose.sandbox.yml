@@ -9,7 +9,7 @@ services:
       USDC_TOKEN_ACCOUNT: &usdc FAurh7ALvzqAtAQqQZkFGtYUvB668MdFQvxSHK9CUzTA
       FINALITY_DELAY: ${SANDBOX_FINALITY_DELAY:-3s}
     ports:
-      - "${MOCK_RPC_PORT:-8899}:8899"
+      - "127.0.0.1:${MOCK_RPC_PORT:-8899}:8899"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8899/health >/dev/null"]
       interval: 2s

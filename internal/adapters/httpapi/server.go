@@ -53,9 +53,11 @@ func (s *Server) Handler() http.Handler {
 	if s.Overlay != nil {
 		mux.Handle("GET /overlay/ws", s.Overlay)
 	}
-	sub, _ := fs.Sub(webFS, "web")
-	mux.Handle("GET /overlay/test", http.RedirectHandler("/overlay/test/", http.StatusFound))
-	mux.Handle("GET /overlay/test/", http.StripPrefix("/overlay/test/", http.FileServer(http.FS(sub))))
+	if s.Sandbox { // the test page is a sandbox tool (finding 11)
+		sub, _ := fs.Sub(webFS, "web")
+		mux.Handle("GET /overlay/test", http.RedirectHandler("/overlay/test/", http.StatusFound))
+		mux.Handle("GET /overlay/test/", http.StripPrefix("/overlay/test/", http.FileServer(http.FS(sub))))
+	}
 	return s.logRequests(mux)
 }
 
