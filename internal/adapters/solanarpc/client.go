@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -29,6 +31,25 @@ func New(url string) *Client {
 }
 
 var _ app.ChainReader = (*Client)(nil)
+
+// Endpoint is the RPC address without path, query or credentials, safe for logs. Providers such as
+// Helius put the API key in the query string.
+func (c *Client) Endpoint() string {
+	u, err := url.Parse(c.URL)
+	if err != nil || u.Host == "" {
+		return "(invalid url)"
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+// transportError drops the request URL (and so the API key) that net/http puts in *url.Error.
+func transportError(method string, err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err
+	}
+	return fmt.Errorf("rpc %s: %w", method, err)
+}
 
 type rpcRequest struct {
 	JSONRPC string `json:"jsonrpc"`
@@ -53,17 +74,17 @@ func (c *Client) call(ctx context.Context, method string, params []any, out any)
 	body, _ := json.Marshal(rpcRequest{JSONRPC: "2.0", ID: c.id.Add(1), Method: method, Params: params})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return transportError(method, err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return err
+		return transportError(method, err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
-		return err
+		return transportError(method, err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("rpc %s: http %d", method, resp.StatusCode)

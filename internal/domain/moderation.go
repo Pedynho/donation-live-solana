@@ -30,10 +30,14 @@ var DefaultBlockedWords = []string{
 	"porra", "caralho", "merda", "puta", "foda", "fdp", "cacete", "viado", "buceta", "arrombado",
 }
 
-var stripMarks = transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC)
+// stripMarks builds a new transformer on every call: transformers keep state and a shared one
+// panics when two goroutines use it at the same time.
+func stripMarks() transform.Transformer {
+	return transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC)
+}
 
 func fold(s string) string {
-	out, _, err := transform.String(stripMarks, strings.ToLower(s))
+	out, _, err := transform.String(stripMarks(), strings.ToLower(s))
 	if err != nil {
 		return strings.ToLower(s)
 	}

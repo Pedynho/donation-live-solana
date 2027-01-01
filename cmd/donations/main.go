@@ -114,7 +114,7 @@ func run() error {
 		voiceNames[i] = v.Name()
 	}
 	log.Info("donations service started", "addr", cfg.HTTPAddr, "sandbox", cfg.Sandbox, "store", cfg.Store,
-		"rpc", cfg.RPCURL, "wallet", st.WalletAddress, "voices", voiceNames, "reconcile", cfg.ReconcileInterval.String())
+		"rpc", chain.Endpoint(), "wallet", st.WalletAddress, "voices", voiceNames, "reconcile", cfg.ReconcileInterval.String())
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
