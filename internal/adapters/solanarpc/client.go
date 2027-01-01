@@ -235,8 +235,11 @@ func parseTransaction(sig string, r *txResult) (*app.ChainTransaction, error) {
 }
 
 // RecentSignatures calls getSignaturesForAddress with commitment finalized.
-func (c *Client) RecentSignatures(ctx context.Context, address, until string, limit int) ([]app.SignatureInfo, error) {
+func (c *Client) RecentSignatures(ctx context.Context, address, before, until string, limit int) ([]app.SignatureInfo, error) {
 	opts := map[string]any{"commitment": "finalized", "limit": limit}
+	if before != "" {
+		opts["before"] = before
+	}
 	if until != "" {
 		opts["until"] = until
 	}

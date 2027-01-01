@@ -95,11 +95,11 @@ func TestRecentSignatures(t *testing.T) {
 		_ = json.Unmarshal(p[1], &opts)
 		return `{"jsonrpc":"2.0","id":1,"result":[{"signature":"s2","slot":2,"err":null},{"signature":"s1","slot":1,"err":{"x":1}}]}`
 	})
-	got, err := c.RecentSignatures(context.Background(), "addr", "s0", 100)
+	got, err := c.RecentSignatures(context.Background(), "addr", "s9", "s0", 100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if opts["until"] != "s0" || opts["commitment"] != "finalized" {
+	if opts["until"] != "s0" || opts["before"] != "s9" || opts["commitment"] != "finalized" {
 		t.Fatalf("opts %v", opts)
 	}
 	if len(got) != 2 || got[0].Failed || !got[1].Failed {

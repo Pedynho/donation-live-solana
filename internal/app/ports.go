@@ -52,8 +52,9 @@ type ChainTransaction struct {
 type ChainReader interface {
 	// FinalizedTransaction returns ErrNotFinalized while the transaction is not finalized.
 	FinalizedTransaction(ctx context.Context, signature string) (*ChainTransaction, error)
-	// RecentSignatures lists finalized signatures newer than until (newest first).
-	RecentSignatures(ctx context.Context, address, until string, limit int) ([]SignatureInfo, error)
+	// RecentSignatures lists up to limit finalized signatures older than before (if set) and newer
+	// than until (if set), newest first.
+	RecentSignatures(ctx context.Context, address, before, until string, limit int) ([]SignatureInfo, error)
 }
 
 // RecordDonationResult tells whether the donation was new.

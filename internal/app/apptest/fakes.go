@@ -73,11 +73,16 @@ func (c *Chain) FinalizedTransaction(_ context.Context, sig string) (*app.ChainT
 	return tx, nil
 }
 
-func (c *Chain) RecentSignatures(_ context.Context, addr, until string, limit int) ([]app.SignatureInfo, error) {
+func (c *Chain) RecentSignatures(_ context.Context, addr, before, until string, limit int) ([]app.SignatureInfo, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var out []app.SignatureInfo
+	started := before == ""
 	for _, s := range c.byAddress[addr] {
+		if !started {
+			started = s == before
+			continue
+		}
 		if s == until {
 			break
 		}
