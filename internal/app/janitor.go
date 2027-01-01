@@ -7,12 +7,15 @@ import (
 )
 
 // Janitor deletes data that is no longer needed: pending charges that expired more than
-// ChargeRetention ago (finding 3 of docs/security-review-2027-01.md). A payment that arrives after
-// that still counts, as an anonymous donation.
+// ChargeRetention ago (finding 3 of docs/security-review-2027-01.md; a payment that arrives after
+// that still counts, as an anonymous donation) and alert audio older than AudioRetention
+// (finding 13: the audio is the donor's message read aloud).
 type Janitor struct {
 	Store           Store
 	Clock           Clock
 	ChargeRetention time.Duration
+	Audio           AudioStore
+	AudioRetention  time.Duration
 	Log             *slog.Logger
 }
 
@@ -32,6 +35,14 @@ func (j *Janitor) Sweep(ctx context.Context) {
 			j.log().Warn("delete expired charges", "err", err)
 		} else if n > 0 {
 			j.log().Info("expired charges deleted", "count", n)
+		}
+	}
+	if j.Audio != nil && j.AudioRetention > 0 {
+		n, err := j.Audio.DeleteOlderThan(ctx, now.Add(-j.AudioRetention))
+		if err != nil {
+			j.log().Warn("delete old audio", "err", err)
+		} else if n > 0 {
+			j.log().Info("old audio deleted", "count", n)
 		}
 	}
 }

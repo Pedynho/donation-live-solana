@@ -110,6 +110,7 @@ func LoadConfig() (Config, error) {
 		c.ChargeRateLimit = n
 	}
 	st.ChargeRetention = envDuration("CHARGE_RETENTION", st.ChargeRetention, &errs)
+	st.AudioRetention = envDuration("AUDIO_RETENTION", st.AudioRetention, &errs)
 
 	st.StreamerID = env("STREAMER_ID", st.StreamerID)
 	st.LiveLabel = env("LIVE_LABEL", st.LiveLabel)

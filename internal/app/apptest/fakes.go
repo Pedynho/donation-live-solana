@@ -146,6 +146,15 @@ func (v *Voice) LastText() string {
 type AudioStore struct {
 	mu    sync.Mutex
 	Files map[string][]byte
+	// DeletedBefore is the cut-off of the last DeleteOlderThan call.
+	DeletedBefore time.Time
+}
+
+func (s *AudioStore) DeleteOlderThan(_ context.Context, t time.Time) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.DeletedBefore = t
+	return 0, nil
 }
 
 func (s *AudioStore) Save(_ context.Context, name string, data []byte, _ string) (string, error) {

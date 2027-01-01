@@ -44,7 +44,7 @@ type ChainTransaction struct {
 	BlockTime   *time.Time
 	Failed      bool
 	AccountKeys []string
-	Signers     []string // accounts that signed the transaction
+	Signers     []string         // accounts that signed the transaction
 	SOLDeltas   map[string]int64 // lamport change per account
 	TokenDeltas []TokenDelta
 }
@@ -103,6 +103,8 @@ type SpeechSynthesizer interface {
 // AudioStore keeps audio files and returns their public URL.
 type AudioStore interface {
 	Save(ctx context.Context, name string, data []byte, mime string) (string, error)
+	// DeleteOlderThan removes files saved before t.
+	DeleteOlderThan(ctx context.Context, t time.Time) (int, error)
 }
 
 // OverlaySender delivers messages to the connected overlay pages.

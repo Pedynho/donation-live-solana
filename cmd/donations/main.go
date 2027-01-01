@@ -98,7 +98,7 @@ func run() error {
 		ChargeLimiter: &httpapi.RateLimiter{PerMinute: cfg.ChargeRateLimit, TrustProxy: cfg.TrustProxy},
 	}
 	janitor := &app.Janitor{Store: store, Clock: clock, ChargeRetention: st.ChargeRetention,
-		Log: log.With("component", "janitor")}
+		Audio: audio, AudioRetention: st.AudioRetention, Log: log.With("component", "janitor")}
 	srv := newHTTPServer(cfg.HTTPAddr, api.Handler(), defaultHTTPTimeouts)
 
 	go dispatcher.Run(ctx)
