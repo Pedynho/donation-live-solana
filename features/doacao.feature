@@ -86,3 +86,8 @@ Funcionalidade: Doação em cripto vira alerta com voz na live
     E outra transação de 1 SOL cita a referência da cobrança já paga
     Então o overlay recebe um alerta anônimo de "1 SOL"
     E a doação nova não fica ligada à cobrança
+
+  Cenário: Palavrão disfarçado e link na mensagem não chegam à voz
+    Dado uma cobrança de "Fulano" de 1 SOL com a mensagem "p.o.r.r.a, entra em golpe.com"
+    Quando a transação de 1 SOL com a referência da cobrança é finalizada
+    Então a voz fala "Fulano doou 1 SOL: *********, entra em ***"
