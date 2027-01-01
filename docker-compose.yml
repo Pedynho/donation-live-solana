@@ -1,5 +1,7 @@
 # Live mode: real Solana RPC (Helius) and real voices. Needs a .env (copy .env.example).
 # Sandbox mode adds docker-compose.sandbox.yml on top (make sandbox).
+# In live mode Caddy (profile "live") is the only public entry, on 80/443 with HTTPS; the app
+# port is published on 127.0.0.1 only, for local checks.
 services:
   db:
     image: postgres:16-alpine
@@ -25,8 +27,9 @@ services:
       STORE: postgres
       DATABASE_URL: postgres://donations:${POSTGRES_PASSWORD:-donations}@db:5432/donations?sslmode=disable
       AUDIO_DIR: /data/audio
+      PUBLIC_BASE_URL: https://${DOMAIN:-localhost}
     ports:
-      - "${APP_PORT:-8080}:8080"
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
     volumes:
       - audio:/data/audio
     depends_on:
@@ -34,6 +37,25 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  caddy:
+    image: caddy:2.11.9-alpine
+    profiles: ["live"]
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+    restart: unless-stopped
+
 volumes:
   pgdata:
   audio:
+  caddy_data:
+  caddy_config:

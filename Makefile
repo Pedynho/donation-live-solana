@@ -1,7 +1,7 @@
 # Crypto donation service. Only Docker (with Compose) is needed; Go is optional (test-local).
 SHELL := /bin/sh
 
-COMPOSE        := docker compose -p donation-live
+COMPOSE        := docker compose -p donation-live --profile live
 SANDBOX        := docker compose -p donation-sandbox -f docker-compose.yml -f docker-compose.sandbox.yml
 TESTS          := docker compose -p donation-tests -f docker-compose.test.yml
 APP_PORT      ?= 8080
@@ -25,10 +25,11 @@ build: ## Build the Docker image
 	docker build -t donation-live-solana:local .
 
 # ---------- live mode ----------
-up: ## Start live mode (needs .env; real RPC and voices)
+up: ## Start live mode behind HTTPS (needs .env; real RPC and voices)
 	@test -f .env || (echo "Missing .env: cp .env.example .env and fill it in" && exit 1)
 	$(COMPOSE) up -d --build
-	@echo "API on http://localhost:$(APP_PORT)"
+	@echo "Public address: https://DOMAIN from .env (Caddy, ports 80 and 443)"
+	@echo "Local check, this machine only: http://127.0.0.1:$(APP_PORT)/healthz"
 
 down: ## Stop live mode
 	$(COMPOSE) down

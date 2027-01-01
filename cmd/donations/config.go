@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -133,6 +134,11 @@ func LoadConfig() (Config, error) {
 	}
 	if st.USDCTokenAccount == "" {
 		errs = append(errs, errors.New("USDC_TOKEN_ACCOUNT is required: USDC transfers cite the token account, not the wallet"))
+	}
+	if !sandbox {
+		if u, err := url.Parse(c.PublicBaseURL); err != nil || u.Scheme != "https" || u.Host == "" {
+			errs = append(errs, errors.New("PUBLIC_BASE_URL must be an https:// address outside the sandbox (the overlay then uses wss://)"))
+		}
 	}
 	if c.RPCURL == "" {
 		errs = append(errs, errors.New("SOLANA_RPC_URL is required"))

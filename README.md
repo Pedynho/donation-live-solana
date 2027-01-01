@@ -39,11 +39,24 @@ sequência de bipes com a duração proporcional ao texto.
 ## Modo real
 
 ```sh
-cp .env.example .env   # preencha RPC, carteira, conta USDC, chave do Google e tokens
+cp .env.example .env   # preencha DOMAIN, RPC, carteira, conta USDC, chave do Google e tokens
 make up
 make logs
 make down
 ```
+
+### HTTPS
+
+No modo real o serviço só fica exposto por HTTPS. O `make up` sobe o [Caddy](https://caddyserver.com)
+nas portas 80 e 443 na frente do app (`deploy/Caddyfile`); ele emite e renova o certificado sozinho
+para o `DOMAIN` do `.env`, que precisa apontar (DNS) para a máquina. O app só publica a porta 8080 em
+`127.0.0.1`, para conferência local (`curl http://127.0.0.1:8080/healthz`).
+
+- O `PUBLIC_BASE_URL` do app vira `https://DOMAIN` e o overlay conecta em `wss://DOMAIN/overlay/ws`.
+- Fora do sandbox o serviço recusa subir se o `PUBLIC_BASE_URL` não for `https://`.
+- Com `DOMAIN=localhost` o Caddy usa uma autoridade certificadora própria (certificado não confiável
+  pelo navegador), útil só para testar o modo real na própria máquina.
+- O sandbox continua em HTTP, só em `127.0.0.1`.
 
 ## Testes
 
