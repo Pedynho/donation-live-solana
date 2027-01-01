@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -29,6 +31,25 @@ func New(url string) *Client {
 }
 
 var _ app.ChainReader = (*Client)(nil)
+
+// Endpoint is the RPC address without path, query or credentials, safe for logs. Providers such as
+// Helius put the API key in the query string.
+func (c *Client) Endpoint() string {
+	u, err := url.Parse(c.URL)
+	if err != nil || u.Host == "" {
+		return "(invalid url)"
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+// transportError drops the request URL (and so the API key) that net/http puts in *url.Error.
+func transportError(method string, err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err
+	}
+	return fmt.Errorf("rpc %s: %w", method, err)
+}
 
 type rpcRequest struct {
 	JSONRPC string `json:"jsonrpc"`
@@ -53,17 +74,17 @@ func (c *Client) call(ctx context.Context, method string, params []any, out any)
 	body, _ := json.Marshal(rpcRequest{JSONRPC: "2.0", ID: c.id.Add(1), Method: method, Params: params})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return transportError(method, err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return err
+		return transportError(method, err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
-		return err
+		return transportError(method, err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("rpc %s: http %d", method, resp.StatusCode)
@@ -78,22 +99,26 @@ func (c *Client) call(ctx context.Context, method string, params []any, out any)
 	return json.Unmarshal(r.Result, out)
 }
 
-// accountKey accepts both jsonParsed objects ({"pubkey": ...}) and plain strings.
-type accountKey string
+// accountKey accepts both jsonParsed objects ({"pubkey": ..., "signer": ...}) and plain strings.
+type accountKey struct {
+	Pubkey string
+	Signer bool
+}
 
 func (k *accountKey) UnmarshalJSON(b []byte) error {
 	var s string
 	if err := json.Unmarshal(b, &s); err == nil {
-		*k = accountKey(s)
+		*k = accountKey{Pubkey: s}
 		return nil
 	}
 	var o struct {
 		Pubkey string `json:"pubkey"`
+		Signer bool   `json:"signer"`
 	}
 	if err := json.Unmarshal(b, &o); err != nil {
 		return err
 	}
-	*k = accountKey(o.Pubkey)
+	*k = accountKey{Pubkey: o.Pubkey, Signer: o.Signer}
 	return nil
 }
 
@@ -145,8 +170,12 @@ func (c *Client) FinalizedTransaction(ctx context.Context, sig string) (*app.Cha
 
 func parseTransaction(sig string, r *txResult) (*app.ChainTransaction, error) {
 	keys := make([]string, 0, len(r.Transaction.Message.AccountKeys))
+	var signers []string
 	for _, k := range r.Transaction.Message.AccountKeys {
-		keys = append(keys, string(k))
+		keys = append(keys, k.Pubkey)
+		if k.Signer {
+			signers = append(signers, k.Pubkey)
+		}
 	}
 	// With base64/json encodings, v0 lookup-table addresses come in loadedAddresses; jsonParsed
 	// already lists them in accountKeys. Append only when the balances show keys are missing.
@@ -155,7 +184,7 @@ func parseTransaction(sig string, r *txResult) (*app.ChainTransaction, error) {
 		keys = append(keys, la.Readonly...)
 	}
 	tx := &app.ChainTransaction{
-		Signature: sig, Slot: r.Slot, AccountKeys: keys, SOLDeltas: map[string]int64{},
+		Signature: sig, Slot: r.Slot, AccountKeys: keys, Signers: signers, SOLDeltas: map[string]int64{},
 		Failed: len(r.Meta.Err) > 0 && string(r.Meta.Err) != "null",
 	}
 	if r.BlockTime != nil {
@@ -214,8 +243,11 @@ func parseTransaction(sig string, r *txResult) (*app.ChainTransaction, error) {
 }
 
 // RecentSignatures calls getSignaturesForAddress with commitment finalized.
-func (c *Client) RecentSignatures(ctx context.Context, address, until string, limit int) ([]app.SignatureInfo, error) {
+func (c *Client) RecentSignatures(ctx context.Context, address, before, until string, limit int) ([]app.SignatureInfo, error) {
 	opts := map[string]any{"commitment": "finalized", "limit": limit}
+	if before != "" {
+		opts["before"] = before
+	}
 	if until != "" {
 		opts["until"] = until
 	}

@@ -78,3 +78,21 @@ Funcionalidade: Doação em cripto vira alerta com voz na live
     Quando o streamer pula o alerta
     Então o overlay recebe alert.skip
     E o overlay recebe um alerta de "Bia" de "1 SOL" com a mensagem "segunda"
+
+  Cenário: Referência já paga, citada de novo, vira doação anônima
+    Dado uma cobrança de "Fulano" de 1 SOL com a mensagem "primeira" já paga
+    Então o overlay recebe um alerta de "Fulano" de "1 SOL" com a mensagem "primeira"
+    Quando o overlay termina o alerta
+    E outra transação de 1 SOL cita a referência da cobrança já paga
+    Então o overlay recebe um alerta anônimo de "1 SOL"
+    E a doação nova não fica ligada à cobrança
+
+  Cenário: Palavrão disfarçado e link na mensagem não chegam à voz
+    Dado uma cobrança de "Fulano" de 1 SOL com a mensagem "p.o.r.r.a, entra em golpe.com"
+    Quando a transação de 1 SOL com a referência da cobrança é finalizada
+    Então a voz fala "Fulano doou 1 SOL: *********, entra em ***"
+
+  Cenário: Transação assinada pela própria carteira do streamer não vira doação
+    Quando a carteira do streamer assina uma transação que aumenta o próprio saldo em 2 SOL
+    Então o overlay não recebe alerta
+    E nenhuma doação é gravada para essa transação

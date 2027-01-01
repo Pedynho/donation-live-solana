@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -272,5 +273,39 @@ func TestAdminTestAlert(t *testing.T) {
 	}
 	if _, err := s.CreateTestAlert(context.Background(), app.TestAlertInput{Amount: "x"}); !domain.IsValidation(err) {
 		t.Fatalf("want validation, got %v", err)
+	}
+}
+
+// Finding 5 of docs/security-review-2027-01.md: a flood of tiny transfers between two reads used to
+// push real donations past the single page of signatures, and they were lost for good.
+func TestReconcilerPaginatesUntilTheCursor(t *testing.T) {
+	e := newEnv()
+	e.chain.Add(apptest.SOLTransfer("start", payer, wallet, 900_000_000), 0)
+	in := &app.Ingestor{Handler: e.handler, Chain: e.chain, Store: e.store, Settings: e.settings, PageSize: 3}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := in.Reconcile(ctx); err != nil { // records the start
+		t.Fatal(err)
+	}
+	e.chain.Add(apptest.SOLTransfer("real", payer, wallet, 500_000_000), 0) // oldest of the new ones
+	for i := 0; i < 7; i++ {
+		e.chain.Add(apptest.SOLTransfer(fmt.Sprintf("dust%d", i), payer, wallet, 1), 0)
+	}
+	if err := in.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	go in.RunWorkers(ctx, 2)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if ok, _ := e.store.DonationExists(ctx, "real"); ok {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if ok, _ := e.store.DonationExists(ctx, "real"); !ok {
+		t.Fatal("donation older than the first page was lost")
+	}
+	if c, _ := e.store.GetCursor(ctx, wallet); c != "dust6" {
+		t.Fatalf("cursor should move to the newest signature, got %q", c)
 	}
 }

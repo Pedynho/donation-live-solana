@@ -1,8 +1,10 @@
 # Crypto donation service. Only Docker (with Compose) is needed; Go is optional (test-local).
 SHELL := /bin/sh
 
-COMPOSE        := docker compose -p donation-live
-SANDBOX        := docker compose -p donation-sandbox -f docker-compose.yml -f docker-compose.sandbox.yml
+COMPOSE        := docker compose -p donation-live --profile live
+# The sandbox uses fixed, local-only database passwords (its ports are bound to 127.0.0.1).
+SANDBOX        := POSTGRES_PASSWORD=sandbox-postgres-local APP_DB_PASSWORD=sandbox-app-local \
+                  docker compose -p donation-sandbox -f docker-compose.yml -f docker-compose.sandbox.yml
 TESTS          := docker compose -p donation-tests -f docker-compose.test.yml
 APP_PORT      ?= 8080
 export APP_PORT
@@ -21,14 +23,17 @@ PAY     ?=
 help: ## Show the targets
 	@awk 'BEGIN{FS=":.*## "} /^[a-zA-Z_-]+:.*## /{printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-build: ## Build the Docker image
-	docker build -t donation-live-solana:local .
+build: ## Build the Docker image (pulls newer base images)
+	docker build --pull -t donation-live-solana:local .
 
 # ---------- live mode ----------
-up: ## Start live mode (needs .env; real RPC and voices)
+up: ## Start live mode behind HTTPS (needs .env; real RPC and voices)
 	@test -f .env || (echo "Missing .env: cp .env.example .env and fill it in" && exit 1)
-	$(COMPOSE) up -d --build
-	@echo "API on http://localhost:$(APP_PORT)"
+	$(COMPOSE) pull --ignore-buildable
+	$(COMPOSE) build --pull
+	$(COMPOSE) up -d
+	@echo "Public address: https://DOMAIN from .env (Caddy, ports 80 and 443)"
+	@echo "Local check, this machine only: http://127.0.0.1:$(APP_PORT)/healthz"
 
 down: ## Stop live mode
 	$(COMPOSE) down
@@ -46,7 +51,7 @@ sandbox: ## Start the sandbox (fake Solana node, fake voice, Postgres)
 	@echo "Sandbox up:"
 	@echo "  API ............ http://localhost:$(APP_PORT)"
 	@echo "  overlay test ... http://localhost:$(APP_PORT)/overlay/test/ (token sandbox-overlay)"
-	@echo "  overlay ws ..... ws://localhost:$(APP_PORT)/overlay/ws?token=sandbox-overlay"
+	@echo "  overlay ws ..... ws://localhost:$(APP_PORT)/overlay/ws (token sandbox-overlay no hello)"
 	@echo "  fake RPC ....... http://localhost:8899"
 	@echo "Next: make simulate-donation   (or make e2e)"
 

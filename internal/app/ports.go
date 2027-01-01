@@ -15,6 +15,10 @@ var ErrNotFinalized = errors.New("transaction not finalized yet")
 // ErrNotFound is returned by stores for missing records.
 var ErrNotFound = errors.New("not found")
 
+// ErrChargeAlreadyPaid is returned by RecordDonation when the donation cites a charge that another
+// transaction already paid. Nothing is written; the caller records the money as anonymous.
+var ErrChargeAlreadyPaid = errors.New("charge already paid")
+
 // ErrConflict is returned when a compare-and-set update finds another status.
 var ErrConflict = errors.New("conflict: status changed")
 
@@ -40,6 +44,7 @@ type ChainTransaction struct {
 	BlockTime   *time.Time
 	Failed      bool
 	AccountKeys []string
+	Signers     []string         // accounts that signed the transaction
 	SOLDeltas   map[string]int64 // lamport change per account
 	TokenDeltas []TokenDelta
 }
@@ -48,8 +53,9 @@ type ChainTransaction struct {
 type ChainReader interface {
 	// FinalizedTransaction returns ErrNotFinalized while the transaction is not finalized.
 	FinalizedTransaction(ctx context.Context, signature string) (*ChainTransaction, error)
-	// RecentSignatures lists finalized signatures newer than until (newest first).
-	RecentSignatures(ctx context.Context, address, until string, limit int) ([]SignatureInfo, error)
+	// RecentSignatures lists up to limit finalized signatures older than before (if set) and newer
+	// than until (if set), newest first.
+	RecentSignatures(ctx context.Context, address, before, until string, limit int) ([]SignatureInfo, error)
 }
 
 // RecordDonationResult tells whether the donation was new.
@@ -57,9 +63,13 @@ type RecordDonationResult struct{ Created bool }
 
 // Store is the persistence port. RecordDonation must be atomic and idempotent by signature:
 // it writes the donation, marks the charge paid and writes the alert (outbox) in one transaction.
+// If the charge was already paid by another signature it writes nothing and returns ErrChargeAlreadyPaid.
 type Store interface {
 	CreateCharge(ctx context.Context, c domain.Charge) error
 	GetCharge(ctx context.Context, id string) (domain.Charge, error)
+	// DeleteExpiredCharges removes pending charges that expired before the given time.
+	DeleteExpiredCharges(ctx context.Context, expiredBefore time.Time) (int, error)
+	// ChargeByReference finds a charge that is not paid yet among the references.
 	ChargeByReference(ctx context.Context, references []string) (domain.Charge, error)
 
 	RecordDonation(ctx context.Context, d domain.Donation, alert *domain.Alert) (RecordDonationResult, error)
@@ -93,6 +103,8 @@ type SpeechSynthesizer interface {
 // AudioStore keeps audio files and returns their public URL.
 type AudioStore interface {
 	Save(ctx context.Context, name string, data []byte, mime string) (string, error)
+	// DeleteOlderThan removes files saved before t.
+	DeleteOlderThan(ctx context.Context, t time.Time) (int, error)
 }
 
 // OverlaySender delivers messages to the connected overlay pages.

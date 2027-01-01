@@ -57,6 +57,33 @@ func do(t *testing.T, method, url, token, body string) (int, map[string]any) {
 	return resp.StatusCode, m
 }
 
+func TestChargeRouteIsRateLimited(t *testing.T) {
+	store := memory.New()
+	clock := apptest.NewClock(time.Date(2027, 1, 1, 20, 0, 0, 0, time.UTC))
+	st := app.DefaultSettings()
+	st.WalletAddress = "Wallet"
+	s := &Server{
+		Charges: &app.ChargeService{Store: store, IDs: &apptest.Seq{Prefix: "id"}, Refs: &apptest.Seq{Prefix: "Ref"},
+			Clock: clock, Settings: st, Filter: domain.NewModerationFilter(nil)},
+		Store: store, Settings: st, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		ChargeLimiter: &RateLimiter{PerMinute: 2},
+	}
+	srv := httptest.NewServer(s.Handler())
+	t.Cleanup(srv.Close)
+	body := `{"donorName":"Ana","asset":"SOL","amount":"1"}`
+	for i := 0; i < 2; i++ {
+		if code, m := do(t, "POST", srv.URL+"/api/charges", "", body); code != http.StatusCreated {
+			t.Fatalf("request %d: %d %v", i, code, m)
+		}
+	}
+	if code, m := do(t, "POST", srv.URL+"/api/charges", "", body); code != http.StatusTooManyRequests || m["code"] != "rate_limited" {
+		t.Fatalf("want 429 rate_limited, got %d %v", code, m)
+	}
+	if code, _ := do(t, "GET", srv.URL+"/api/config", "", ""); code != http.StatusOK {
+		t.Fatalf("other routes must not be limited: %d", code)
+	}
+}
+
 func TestChargeEndpoints(t *testing.T) {
 	srv := newServer(t)
 	code, body := do(t, "POST", srv.URL+"/api/charges", "", `{"donorName":"Fulano","message":"Salve","asset":"SOL","amount":"0.5"}`)
@@ -95,8 +122,25 @@ func TestAdminEndpoints(t *testing.T) {
 	if code, _ := do(t, "POST", srv.URL+"/api/admin/alerts/"+a["id"].(string)+"/skip", "adm", ""); code != 409 {
 		t.Fatalf("second skip: %d", code)
 	}
-	resp, _ := http.Get(srv.URL + "/overlay/test/")
-	if resp.StatusCode != 200 {
-		t.Fatalf("test page %d", resp.StatusCode)
+}
+
+// Finding 11: the test page (with the sandbox token filled in) was served in live mode too.
+func TestOverlayTestPageOnlyInSandbox(t *testing.T) {
+	for _, sandbox := range []bool{false, true} {
+		s := &Server{Sandbox: sandbox, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+		srv := httptest.NewServer(s.Handler())
+		resp, err := http.Get(srv.URL + "/overlay/test/")
+		srv.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		want := http.StatusNotFound
+		if sandbox {
+			want = http.StatusOK
+		}
+		if resp.StatusCode != want {
+			t.Errorf("sandbox=%v: status %d, want %d", sandbox, resp.StatusCode, want)
+		}
 	}
 }

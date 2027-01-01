@@ -70,4 +70,6 @@ type InMsg struct {
 	AlertID          string `json:"alertId"`
 	Reason           string `json:"reason"`
 	LastEndedAlertID string `json:"lastEndedAlertId"`
+	// Token authenticates the overlay in hello when the URL has no ?token= (finding 9).
+	Token string `json:"token,omitempty"`
 }

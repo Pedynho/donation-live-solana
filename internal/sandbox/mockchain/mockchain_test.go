@@ -31,7 +31,7 @@ func TestMockSpeaksWhatTheAdapterReads(t *testing.T) {
 	if _, err := rpc.FinalizedTransaction(ctx, sol.Signature); !errors.Is(err, app.ErrNotFinalized) {
 		t.Fatalf("before finality: %v", err)
 	}
-	if sigs, _ := rpc.RecentSignatures(ctx, wallet, "", 10); len(sigs) != 0 {
+	if sigs, _ := rpc.RecentSignatures(ctx, wallet, "", "", 10); len(sigs) != 0 {
 		t.Fatal("unfinalized signature listed")
 	}
 	now = now.Add(2 * time.Hour)
@@ -60,19 +60,19 @@ func TestMockSpeaksWhatTheAdapterReads(t *testing.T) {
 	}
 
 	// Like on mainnet, a USDC transfer cites the token account, not the wallet.
-	if s, _ := rpc.RecentSignatures(ctx, wallet, "", 10); len(s) != 1 || s[0].Signature != sol.Signature {
+	if s, _ := rpc.RecentSignatures(ctx, wallet, "", "", 10); len(s) != 1 || s[0].Signature != sol.Signature {
 		t.Fatalf("wallet listing: %+v", s)
 	}
-	if s, _ := rpc.RecentSignatures(ctx, usdcAcct, "", 10); len(s) != 1 || s[0].Signature != usdc.Signature {
+	if s, _ := rpc.RecentSignatures(ctx, usdcAcct, "", "", 10); len(s) != 1 || s[0].Signature != usdc.Signature {
 		t.Fatalf("token account listing: %+v", s)
 	}
 	sol2, _ := chain.Transfer(TransferRequest{Asset: "SOL", Amount: "1"})
 	now = now.Add(2 * time.Hour)
-	all, _ := rpc.RecentSignatures(ctx, wallet, "", 10)
+	all, _ := rpc.RecentSignatures(ctx, wallet, "", "", 10)
 	if len(all) != 2 || all[0].Signature != sol2.Signature {
 		t.Fatalf("newest first expected: %+v", all)
 	}
-	newer, _ := rpc.RecentSignatures(ctx, wallet, sol.Signature, 10)
+	newer, _ := rpc.RecentSignatures(ctx, wallet, "", sol.Signature, 10)
 	if len(newer) != 1 || newer[0].Signature != sol2.Signature {
 		t.Fatalf("until not honored: %+v", newer)
 	}

@@ -73,6 +73,8 @@ func NewCharge(in NewChargeInput, min Minimums) (Charge, error) {
 		return Charge{}, &ValidationError{"asset", "use SOL ou USDC"}
 	case !min.Allows(in.Amount):
 		return Charge{}, &ValidationError{"amount", "mínimo de " + min.Of(in.Amount.Asset).Display()}
+	case in.Amount.Units > MaxAmount(in.Amount.Asset).Units:
+		return Charge{}, &ValidationError{"amount", "máximo de " + MaxAmount(in.Amount.Asset).Display()}
 	}
 	return Charge{
 		ID: in.ID, StreamerID: in.StreamerID, DonorName: name, Message: msg,

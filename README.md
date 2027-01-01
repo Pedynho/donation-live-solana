@@ -39,11 +39,37 @@ sequência de bipes com a duração proporcional ao texto.
 ## Modo real
 
 ```sh
-cp .env.example .env   # preencha RPC, carteira, conta USDC, chave do Google e tokens
+cp .env.example .env   # preencha DOMAIN, RPC, carteira, conta USDC, chave do Google e tokens
 make up
 make logs
 make down
 ```
+
+### HTTPS
+
+No modo real o serviço só fica exposto por HTTPS. O `make up` sobe o [Caddy](https://caddyserver.com)
+nas portas 80 e 443 na frente do app (`deploy/Caddyfile`); ele emite e renova o certificado sozinho
+para o `DOMAIN` do `.env`, que precisa apontar (DNS) para a máquina. O app só publica a porta 8080 em
+`127.0.0.1`, para conferência local (`curl http://127.0.0.1:8080/healthz`).
+
+- O `PUBLIC_BASE_URL` do app vira `https://DOMAIN` e o overlay conecta em `wss://DOMAIN/overlay/ws`.
+- Fora do sandbox o serviço recusa subir se o `PUBLIC_BASE_URL` não for `https://`.
+- Com `DOMAIN=localhost` o Caddy usa uma autoridade certificadora própria (certificado não confiável
+  pelo navegador), útil só para testar o modo real na própria máquina.
+- O sandbox continua em HTTP, só em `127.0.0.1`.
+
+### Banco e segredos
+
+- `OVERLAY_TOKEN` e `ADMIN_TOKEN`: `openssl rand -hex 32` cada um. Fora do sandbox o serviço recusa
+  tokens com menos de 32 caracteres, iguais entre si ou com o valor de exemplo.
+- `POSTGRES_PASSWORD` (superusuário, só cria o usuário do app na primeira subida) e `APP_DB_PASSWORD`
+  (usuário `donations_app`, sem superusuário, dono só do banco `donations`): `openssl rand -hex 24`.
+  O compose não sobe sem os dois.
+- O script `deploy/postgres-init/01-app-role.sh` só roda num volume novo do Postgres. Um volume criado
+  antes desta mudança ainda tem o app como superusuário; como o modo real ainda não foi usado, o mais
+  simples é recriar: `docker compose -p donation-live down -v` (apaga os dados do modo real).
+- `make up` baixa a versão mais nova das imagens fixadas (`postgres:16.16`, `golang:1.27.5`,
+  `alpine:3.25`, `caddy:2.11.9`) antes de subir.
 
 ## Testes
 
@@ -85,8 +111,8 @@ e alerta (outbox) numa transação só, com a assinatura como chave única → o
 | POST | `/api/admin/alerts/test` | alerta de teste (Bearer `ADMIN_TOKEN`) |
 | POST | `/api/admin/alerts/{id}/skip` | pula o alerta (Bearer `ADMIN_TOKEN`) |
 | GET | `/api/admin/alerts` | alertas na fila (Bearer `ADMIN_TOKEN`) |
-| GET | `/overlay/ws?token=` | WebSocket do overlay ([contrato](docs/overlay-contract.md)) |
-| GET | `/overlay/test/` | página simples que escuta o WebSocket |
+| GET | `/overlay/ws` | WebSocket do overlay, token no `hello` ([contrato](docs/overlay-contract.md)) |
+| GET | `/overlay/test/` | página simples que escuta o WebSocket (só no sandbox) |
 | GET | `/audio/{arquivo}` | áudio dos alertas |
 | GET | `/healthz` | saúde |
 

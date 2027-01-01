@@ -1,12 +1,13 @@
 # syntax=docker/dockerfile:1
-FROM golang:1.27-alpine AS build
+# Pinned versions; make build / make up pull the newest build of each (--pull).
+FROM golang:1.27.5-alpine3.25 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/...
 
-FROM alpine:3
+FROM alpine:3.25
 # alpine already ships CA certificates and busybox wget (used by the healthcheck)
 RUN adduser -D -u 10001 app && mkdir -p /data/audio && chown app /data/audio
 COPY --from=build /out/ /usr/local/bin/

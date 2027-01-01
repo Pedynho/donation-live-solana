@@ -82,7 +82,13 @@ func (w *world) minimums(usdc, sol string) error {
 	return nil
 }
 
+// overlayConnected sends the hello event only on a real (re)connection: an extra hello while an
+// alert plays makes the dispatcher resend it (as it should for a reloaded page), which made the
+// scenarios flaky when the background step raced with the first alert.
 func (w *world) overlayConnected() error {
+	if w.sender.Connected() {
+		return nil
+	}
 	w.sender.SetConnected(true)
 	w.disp.OverlayConnected("")
 	return nil
@@ -143,6 +149,39 @@ func (w *world) txSeenTimes(amount, asset string, n int) error {
 		if _, err := w.handler.Handle(w.ctx, sig); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (w *world) notLinkedToCharge() error {
+	d, err := w.store.GetDonation(w.ctx, w.lastSig)
+	if err != nil {
+		return err
+	}
+	if d.ChargeID != "" || !d.Anonymous || d.DonorName != "" || d.Message != "" {
+		return fmt.Errorf("doação ligada à cobrança: %+v", d)
+	}
+	return nil
+}
+
+// ownTransaction is, for example, the streamer swapping USDC for SOL or closing a token account.
+func (w *world) ownTransaction(amount string) error {
+	a, err := domain.ParseAmount(domain.SOL, amount)
+	if err != nil {
+		return err
+	}
+	w.sigN++
+	w.lastSig = fmt.Sprintf("sig%03d", w.sigN)
+	tx := &app.ChainTransaction{Signature: w.lastSig, AccountKeys: []string{wallet, "SwapPool111"},
+		Signers: []string{wallet}, SOLDeltas: map[string]int64{wallet: a.Units, "SwapPool111": -a.Units}}
+	w.chain.Add(tx, 0)
+	_, err = w.handler.Handle(w.ctx, w.lastSig)
+	return err
+}
+
+func (w *world) noDonationRecorded() error {
+	if ok, _ := w.store.DonationExists(w.ctx, w.lastSig); ok {
+		return fmt.Errorf("doação gravada para %s", w.lastSig)
 	}
 	return nil
 }
@@ -311,6 +350,10 @@ func initializeScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^uma cobrança de "([^"]*)" de (\S+) (SOL|USDC) com a mensagem "([^"]*)" já paga$`, w.paidCharge)
 	sc.Step(`^a transação de (\S+) (SOL|USDC) com a referência da cobrança é finalizada$`, w.txFinalized)
 	sc.Step(`^a transação de (\S+) (SOL|USDC) com a referência da cobrança é vista (\d+) vezes$`, w.txSeenTimes)
+	sc.Step(`^outra transação de (\S+) (SOL|USDC) cita a referência da cobrança já paga$`, w.txFinalized)
+	sc.Step(`^a doação nova não fica ligada à cobrança$`, w.notLinkedToCharge)
+	sc.Step(`^a carteira do streamer assina uma transação que aumenta o próprio saldo em (\S+) SOL$`, w.ownTransaction)
+	sc.Step(`^nenhuma doação é gravada para essa transação$`, w.noDonationRecorded)
 	sc.Step(`^chega uma transferência de (\S+) (SOL|USDC) sem referência$`, w.anonTransfer)
 	sc.Step(`^o overlay recebe um alerta de "([^"]*)" de "([^"]*)" com a mensagem "([^"]*)"$`, w.receivesAlert)
 	sc.Step(`^o overlay recebe um alerta anônimo de "([^"]*)"$`, w.receivesAnon)

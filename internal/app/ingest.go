@@ -16,6 +16,9 @@ type Ingestor struct {
 	Store    Store
 	Settings Settings
 	Log      *slog.Logger
+	// PageSize is how many signatures each getSignaturesForAddress call asks for (default 1000,
+	// the RPC maximum).
+	PageSize int
 
 	once     sync.Once
 	queue    chan string
@@ -27,6 +30,9 @@ func (in *Ingestor) init() {
 	in.once.Do(func() {
 		in.queue = make(chan string, 1024)
 		in.inflight = map[string]bool{}
+		if in.PageSize <= 0 {
+			in.PageSize = 1000
+		}
 		if in.Log == nil {
 			in.Log = slog.Default()
 		}
@@ -114,7 +120,7 @@ func (in *Ingestor) Reconcile(ctx context.Context) error {
 			return err
 		}
 		if cursor == "" {
-			sigs, err := in.Chain.RecentSignatures(ctx, addr, "", 1)
+			sigs, err := in.Chain.RecentSignatures(ctx, addr, "", "", 1)
 			if err != nil {
 				return err
 			}
@@ -131,7 +137,7 @@ func (in *Ingestor) Reconcile(ctx context.Context) error {
 		if until == cursorAll {
 			until = ""
 		}
-		sigs, err := in.Chain.RecentSignatures(ctx, addr, until, 1000)
+		sigs, err := in.newSignatures(ctx, addr, until)
 		if err != nil {
 			return err
 		}
@@ -148,6 +154,27 @@ func (in *Ingestor) Reconcile(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// newSignatures pages back from the newest signature until it reaches until, so a burst of
+// transactions between two reads cannot push older ones out of sight. The cursor only moves after
+// every page was read.
+func (in *Ingestor) newSignatures(ctx context.Context, addr, until string) ([]SignatureInfo, error) {
+	var all []SignatureInfo
+	before := ""
+	for pages := 1; ; pages++ {
+		page, err := in.Chain.RecentSignatures(ctx, addr, before, until, in.PageSize)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page...)
+		if len(page) < in.PageSize {
+			return all, nil
+		}
+		in.Log.Warn("many new signatures since the last read, reading another page",
+			"address", addr, "pages", pages, "signatures", len(all))
+		before = page[len(page)-1].Signature
+	}
 }
 
 // RunReconciler calls Reconcile every interval.

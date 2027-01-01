@@ -73,11 +73,16 @@ func (c *Chain) FinalizedTransaction(_ context.Context, sig string) (*app.ChainT
 	return tx, nil
 }
 
-func (c *Chain) RecentSignatures(_ context.Context, addr, until string, limit int) ([]app.SignatureInfo, error) {
+func (c *Chain) RecentSignatures(_ context.Context, addr, before, until string, limit int) ([]app.SignatureInfo, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var out []app.SignatureInfo
+	started := before == ""
 	for _, s := range c.byAddress[addr] {
+		if !started {
+			started = s == before
+			continue
+		}
 		if s == until {
 			break
 		}
@@ -93,14 +98,14 @@ func (c *Chain) RecentSignatures(_ context.Context, addr, until string, limit in
 func SOLTransfer(sig, payer, to string, lamports int64, refs ...string) *app.ChainTransaction {
 	keys := append([]string{payer, to}, refs...)
 	keys = append(keys, "11111111111111111111111111111111")
-	return &app.ChainTransaction{Signature: sig, AccountKeys: keys,
+	return &app.ChainTransaction{Signature: sig, AccountKeys: keys, Signers: []string{payer},
 		SOLDeltas: map[string]int64{payer: -lamports - 5000, to: lamports}}
 }
 
 // TokenTransfer builds an SPL transfer of units of mint to the owner's token account.
 func TokenTransfer(sig, payer, owner, ownerTokenAccount, mint string, units int64, refs ...string) *app.ChainTransaction {
 	keys := append([]string{payer, "payerATA", ownerTokenAccount}, refs...)
-	return &app.ChainTransaction{Signature: sig, AccountKeys: keys,
+	return &app.ChainTransaction{Signature: sig, AccountKeys: keys, Signers: []string{payer},
 		SOLDeltas: map[string]int64{payer: -5000},
 		TokenDeltas: []app.TokenDelta{
 			{Account: "payerATA", Owner: payer, Mint: mint, Delta: -units},
@@ -141,6 +146,15 @@ func (v *Voice) LastText() string {
 type AudioStore struct {
 	mu    sync.Mutex
 	Files map[string][]byte
+	// DeletedBefore is the cut-off of the last DeleteOlderThan call.
+	DeletedBefore time.Time
+}
+
+func (s *AudioStore) DeleteOlderThan(_ context.Context, t time.Time) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.DeletedBefore = t
+	return 0, nil
 }
 
 func (s *AudioStore) Save(_ context.Context, name string, data []byte, _ string) (string, error) {

@@ -31,6 +31,8 @@ type Server struct {
 	Audio      http.Handler
 	Overlay    http.Handler
 	Log        *slog.Logger
+	// ChargeLimiter limits POST /api/charges per client; nil means no limit.
+	ChargeLimiter *RateLimiter
 }
 
 // Handler returns the router.
@@ -40,7 +42,7 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "sandbox": s.Sandbox})
 	})
 	mux.HandleFunc("GET /api/config", s.config)
-	mux.HandleFunc("POST /api/charges", s.createCharge)
+	mux.Handle("POST /api/charges", s.ChargeLimiter.Wrap(http.HandlerFunc(s.createCharge)))
 	mux.HandleFunc("GET /api/charges/{id}", s.getCharge)
 	mux.HandleFunc("POST /api/admin/alerts/test", s.admin(s.testAlert))
 	mux.HandleFunc("POST /api/admin/alerts/{id}/skip", s.admin(s.skipAlert))
@@ -51,9 +53,11 @@ func (s *Server) Handler() http.Handler {
 	if s.Overlay != nil {
 		mux.Handle("GET /overlay/ws", s.Overlay)
 	}
-	sub, _ := fs.Sub(webFS, "web")
-	mux.Handle("GET /overlay/test", http.RedirectHandler("/overlay/test/", http.StatusFound))
-	mux.Handle("GET /overlay/test/", http.StripPrefix("/overlay/test/", http.FileServer(http.FS(sub))))
+	if s.Sandbox { // the test page is a sandbox tool (finding 11)
+		sub, _ := fs.Sub(webFS, "web")
+		mux.Handle("GET /overlay/test", http.RedirectHandler("/overlay/test/", http.StatusFound))
+		mux.Handle("GET /overlay/test/", http.StripPrefix("/overlay/test/", http.FileServer(http.FS(sub))))
+	}
 	return s.logRequests(mux)
 }
 

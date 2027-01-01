@@ -1,4 +1,5 @@
-// Package audiostore keeps audio on local disk and serves it over HTTP with CORS and a long cache.
+// Package audiostore keeps audio on local disk and serves it over HTTP with CORS and a short cache.
+// The janitor deletes old files (finding 13 of docs/security-review-2027-01.md).
 package audiostore
 
 import (
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/Pedynho/donation-live-solana/internal/app"
 )
@@ -41,7 +43,32 @@ func (d *Disk) Save(_ context.Context, name string, data []byte, _ string) (stri
 	return strings.TrimRight(d.PublicURL, "/") + "/" + name, nil
 }
 
-// Handler serves the files. The file never changes, so it is cached for a year.
+// DeleteOlderThan removes audio files (and leftover temporary files) last written before t.
+func (d *Disk) DeleteOlderThan(_ context.Context, t time.Time) (int, error) {
+	entries, err := os.ReadDir(d.Dir)
+	if os.IsNotExist(err) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, e := range entries {
+		if !e.Type().IsRegular() {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || !info.ModTime().Before(t) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(d.Dir, e.Name())); err == nil {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// Handler serves the files. They are deleted after a few days, so the cache is short.
 func (d *Disk) Handler() http.Handler {
 	fs := http.FileServer(http.Dir(d.Dir))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -51,7 +78,7 @@ func (d *Disk) Handler() http.Handler {
 			return
 		}
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		w.Header().Set("Cache-Control", "public, max-age=3600")
 		fs.ServeHTTP(w, r)
 	})
 }

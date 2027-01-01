@@ -31,6 +31,7 @@ const (
 	OutcomeNotDonation  Outcome = "not_a_donation"
 	OutcomeAlert        Outcome = "alert_queued"
 	OutcomeBelowMinimum Outcome = "below_minimum"
+	OutcomeOwnTx        Outcome = "signed_by_wallet"
 )
 
 func (h *TransactionHandler) log() *slog.Logger {
@@ -53,6 +54,13 @@ func (h *TransactionHandler) Handle(ctx context.Context, signature string) (Outc
 	}
 	if tx.Failed {
 		return OutcomeFailedTx, nil
+	}
+	// A transaction the wallet itself signed (a swap, closing a token account, unstaking) can add
+	// SOL to it, but it is the streamer moving their own money, not a donation (finding 8).
+	for _, s := range tx.Signers {
+		if s == h.Settings.WalletAddress {
+			return OutcomeOwnTx, nil
+		}
 	}
 	credits := h.credits(tx)
 	if len(credits) == 0 {
@@ -85,17 +93,14 @@ func (h *TransactionHandler) Handle(ctx context.Context, signature string) (Outc
 	}
 	d.BelowMinimum = !h.Settings.Minimums.Allows(d.Amount)
 
-	var alert *domain.Alert
-	if !d.BelowMinimum {
-		now := h.Clock.Now()
-		alert = &domain.Alert{
-			ID: h.IDs.NewID(), StreamerID: d.StreamerID, Signature: d.Signature,
-			DonorName: h.Filter.Censor(d.DonorName), Message: h.Filter.Censor(d.Message),
-			Amount: d.Amount, Anonymous: d.Anonymous, Tier: domain.DefaultTier,
-			Status: domain.AlertQueued, CreatedAt: now, UpdatedAt: now,
-		}
+	res, err := h.Store.RecordDonation(ctx, d, h.alertFor(d))
+	if errors.Is(err, ErrChargeAlreadyPaid) {
+		// Another transaction paid this charge first (the reference is public once paid): keep the
+		// money as an anonymous donation so nobody can replay the donor's name and message.
+		h.log().Warn("charge already paid, recording as anonymous", "signature", signature, "charge", d.ChargeID)
+		d.ChargeID, d.DonorName, d.Message, d.Anonymous = "", "", "", true
+		res, err = h.Store.RecordDonation(ctx, d, h.alertFor(d))
 	}
-	res, err := h.Store.RecordDonation(ctx, d, alert)
 	if err != nil {
 		return "", err
 	}
@@ -104,13 +109,27 @@ func (h *TransactionHandler) Handle(ctx context.Context, signature string) (Outc
 	}
 	h.log().Info("donation recorded", "signature", signature, "amount", d.Amount.Display(),
 		"anonymous", d.Anonymous, "below_minimum", d.BelowMinimum, "charge", d.ChargeID)
-	if alert == nil {
+	if d.BelowMinimum {
 		return OutcomeBelowMinimum, nil
 	}
 	if h.OnAlertQueued != nil {
 		h.OnAlertQueued()
 	}
 	return OutcomeAlert, nil
+}
+
+// alertFor builds the queued alert for a donation, or nil when it is below the minimum.
+func (h *TransactionHandler) alertFor(d domain.Donation) *domain.Alert {
+	if d.BelowMinimum {
+		return nil
+	}
+	now := h.Clock.Now()
+	return &domain.Alert{
+		ID: h.IDs.NewID(), StreamerID: d.StreamerID, Signature: d.Signature,
+		DonorName: h.Filter.Censor(d.DonorName), Message: h.Filter.Censor(d.Message),
+		Amount: d.Amount, Anonymous: d.Anonymous, Tier: domain.DefaultTier,
+		Status: domain.AlertQueued, CreatedAt: now, UpdatedAt: now,
+	}
 }
 
 // credits returns what the transaction added to the wallet, per asset. The amount comes from the

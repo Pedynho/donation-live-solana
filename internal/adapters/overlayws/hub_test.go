@@ -112,3 +112,66 @@ func TestPlayMsgWithDonorAndAudio(t *testing.T) {
 		t.Fatalf("%+v", m)
 	}
 }
+
+// Finding 9 of docs/security-review-2027-01.md: the token in the URL shows up in OBS settings,
+// history and proxy logs. The overlay may now send it in hello instead (the URL still works).
+func TestTokenInHello(t *testing.T) {
+	r := &rec{}
+	hub := NewHub("secret", r, nil)
+	hub.HelloTimeout = 300 * time.Millisecond
+	srv := httptest.NewServer(hub)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+
+	good, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer good.CloseNow()
+	_ = wsjson.Write(ctx, good, map[string]any{"type": "hello", "version": 1, "token": "secret", "lastEndedAlertId": "B0"})
+	waitFor(t, func() bool { return hub.Connected() && r.has("connected:B0") })
+
+	for name, first := range map[string]map[string]any{
+		"wrong token": {"type": "hello", "version": 1, "token": "nope"},
+		"no token":    {"type": "hello", "version": 1},
+		"not hello":   {"type": "alert.ended", "alertId": "x", "token": "secret"},
+	} {
+		bad, _, err := websocket.Dial(ctx, wsURL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = wsjson.Write(ctx, bad, first)
+		var m map[string]any
+		err = wsjson.Read(ctx, bad, &m)
+		if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+			t.Errorf("%s: want close 1008, got %v (%v)", name, err, m)
+		}
+		bad.CloseNow()
+	}
+
+	silent, _, err := websocket.Dial(ctx, wsURL, nil) // says nothing: dropped after HelloTimeout
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := wsjson.Read(ctx, silent, &m); err == nil {
+		t.Errorf("silent client kept the connection: %v", m)
+	}
+	silent.CloseNow()
+	if r.has("ended:x") {
+		t.Fatal("a message from an unauthenticated client reached the dispatcher")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, e := range r.events {
+		if strings.HasPrefix(e, "connected:") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("only the client with the right token may connect, got %d connections: %v", n, r.events)
+	}
+}

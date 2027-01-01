@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/Pedynho/donation-live-solana/internal/app"
@@ -47,6 +48,9 @@ func TestParsesUSDCTransfer(t *testing.T) {
 	}
 	if tx.Failed || tx.Slot != 301234567 || tx.BlockTime == nil || len(tx.AccountKeys) != 5 {
 		t.Fatalf("bad tx %+v", tx)
+	}
+	if len(tx.Signers) != 1 || tx.Signers[0] != "Payer11111111111111111111111111111111111111" {
+		t.Fatalf("signers %v", tx.Signers)
 	}
 	if tx.AccountKeys[3] != "Ref1111111111111111111111111111111111111111" {
 		t.Fatal("reference key missing")
@@ -94,14 +98,46 @@ func TestRecentSignatures(t *testing.T) {
 		_ = json.Unmarshal(p[1], &opts)
 		return `{"jsonrpc":"2.0","id":1,"result":[{"signature":"s2","slot":2,"err":null},{"signature":"s1","slot":1,"err":{"x":1}}]}`
 	})
-	got, err := c.RecentSignatures(context.Background(), "addr", "s0", 100)
+	got, err := c.RecentSignatures(context.Background(), "addr", "s9", "s0", 100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if opts["until"] != "s0" || opts["commitment"] != "finalized" {
+	if opts["until"] != "s0" || opts["before"] != "s9" || opts["commitment"] != "finalized" {
 		t.Fatalf("opts %v", opts)
 	}
 	if len(got) != 2 || got[0].Failed || !got[1].Failed {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+// Finding 1 of docs/security-review-2027-01.md: the Helius key lives in the URL query and must
+// never reach an error message or a log line.
+func TestNetworkErrorDoesNotLeakAPIKey(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	url := srv.URL + "/?api-key=SECRET-KEY-123"
+	srv.Close() // connection refused from now on
+	c := New(url)
+	_, err := c.FinalizedTransaction(context.Background(), "sig")
+	if err == nil {
+		t.Fatal("expected a network error")
+	}
+	if strings.Contains(err.Error(), "SECRET-KEY-123") || strings.Contains(err.Error(), "api-key") {
+		t.Fatalf("error leaks the key: %v", err)
+	}
+	if !strings.Contains(err.Error(), "getTransaction") {
+		t.Fatalf("error should name the method: %v", err)
+	}
+}
+
+func TestEndpointHidesQuery(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://mainnet.helius-rpc.com/?api-key=SECRET": "https://mainnet.helius-rpc.com",
+		"http://mocksolana:8899":                         "http://mocksolana:8899",
+		"https://user:pass@rpc.example.com/path?k=v":     "https://rpc.example.com",
+		"::not a url": "(invalid url)",
+	} {
+		if got := New(in).Endpoint(); got != want {
+			t.Errorf("Endpoint(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

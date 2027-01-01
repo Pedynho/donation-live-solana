@@ -118,8 +118,17 @@ func (s *Store) GetCharge(ctx context.Context, id string) (domain.Charge, error)
 	return scanCharge(s.DB.QueryRow(ctx, `SELECT `+chargeCols+` FROM charges WHERE id=$1`, id))
 }
 
+func (s *Store) DeleteExpiredCharges(ctx context.Context, before time.Time) (int, error) {
+	tag, err := s.DB.Exec(ctx, `DELETE FROM charges WHERE status = 'pending' AND expires_at < $1
+		AND NOT EXISTS (SELECT 1 FROM donations d WHERE d.charge_id = charges.id)`, before)
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
+}
+
 func (s *Store) ChargeByReference(ctx context.Context, refs []string) (domain.Charge, error) {
-	return scanCharge(s.DB.QueryRow(ctx, `SELECT `+chargeCols+` FROM charges WHERE reference = ANY($1) ORDER BY created_at LIMIT 1`, refs))
+	return scanCharge(s.DB.QueryRow(ctx, `SELECT `+chargeCols+` FROM charges WHERE reference = ANY($1) AND status <> 'paid' ORDER BY created_at LIMIT 1`, refs))
 }
 
 // RecordDonation writes donation, charge status and alert in one transaction; a repeated
@@ -143,9 +152,14 @@ func (s *Store) RecordDonation(ctx context.Context, d domain.Donation, a *domain
 		}
 		res.Created = true
 		if charge != nil {
-			if _, err := tx.Exec(ctx, `UPDATE charges SET status='paid', paid_at=$2, signature=$3 WHERE id=$1 AND status <> 'paid'`,
-				d.ChargeID, d.CreatedAt, d.Signature); err != nil {
+			tag, err := tx.Exec(ctx, `UPDATE charges SET status='paid', paid_at=$2, signature=$3 WHERE id=$1 AND status <> 'paid'`,
+				d.ChargeID, d.CreatedAt, d.Signature)
+			if err != nil {
 				return err
+			}
+			if tag.RowsAffected() == 0 {
+				res.Created = false
+				return app.ErrChargeAlreadyPaid // rolls back the donation insert
 			}
 		}
 		if a != nil {
