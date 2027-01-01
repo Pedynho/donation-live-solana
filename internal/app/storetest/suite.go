@@ -97,6 +97,37 @@ func Run(t *testing.T, newStore func(t *testing.T) app.Store) {
 		}
 	})
 
+	// Finding 4: once paid, a reference is public on the chain; citing it again must not reuse the
+	// donor's name and message.
+	t.Run("paid charge is not found by reference and cannot be paid twice", func(t *testing.T) {
+		s := newStore(t)
+		c := charge(s, "c3")
+		first := domain.Donation{Signature: "sig-c3-1-" + uniq, ChargeID: c.ID, StreamerID: "default",
+			DonorName: "Fulano", Message: "oi", Amount: c.Amount, CreatedAt: t0}
+		if r, err := s.RecordDonation(ctx, first, nil); err != nil || !r.Created {
+			t.Fatalf("first payment: %+v %v", r, err)
+		}
+		if _, err := s.ChargeByReference(ctx, []string{c.Reference}); !errors.Is(err, app.ErrNotFound) {
+			t.Fatalf("paid charge must not be found by reference, got %v", err)
+		}
+		second := first
+		second.Signature = "sig-c3-2-" + uniq
+		a := alert("a3", second.Signature, t0)
+		if _, err := s.RecordDonation(ctx, second, &a); !errors.Is(err, app.ErrChargeAlreadyPaid) {
+			t.Fatalf("want ErrChargeAlreadyPaid, got %v", err)
+		}
+		if ok, _ := s.DonationExists(ctx, second.Signature); ok {
+			t.Fatal("nothing may be written when the charge was already paid")
+		}
+		if q, _ := s.AlertsByStatus(ctx, domain.AlertQueued, 0); len(q) != 0 {
+			t.Fatalf("no alert expected, got %+v", q)
+		}
+		got, _ := s.GetCharge(ctx, c.ID)
+		if got.Signature != first.Signature {
+			t.Fatalf("charge must keep the first signature, got %q", got.Signature)
+		}
+	})
+
 	t.Run("below minimum donation without alert", func(t *testing.T) {
 		s := newStore(t)
 		sig := "sig-b-" + uniq

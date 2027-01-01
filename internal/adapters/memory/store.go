@@ -50,7 +50,7 @@ func (s *Store) ChargeByReference(_ context.Context, refs []string) (domain.Char
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, r := range refs {
-		if id, ok := s.byRef[r]; ok {
+		if id, ok := s.byRef[r]; ok && s.charges[id].Status != domain.ChargePaid {
 			return s.charges[id], nil
 		}
 	}
@@ -63,13 +63,18 @@ func (s *Store) RecordDonation(_ context.Context, d domain.Donation, a *domain.A
 	if _, dup := s.donations[d.Signature]; dup {
 		return app.RecordDonationResult{Created: false}, nil
 	}
-	s.donations[d.Signature] = d
 	if d.ChargeID != "" {
-		if c, ok := s.charges[d.ChargeID]; ok && c.Status != domain.ChargePaid {
-			c.MarkPaid(d.Signature, d.CreatedAt)
-			s.charges[c.ID] = c
+		c, ok := s.charges[d.ChargeID]
+		if !ok {
+			return app.RecordDonationResult{}, app.ErrNotFound
 		}
+		if c.Status == domain.ChargePaid {
+			return app.RecordDonationResult{}, app.ErrChargeAlreadyPaid
+		}
+		c.MarkPaid(d.Signature, d.CreatedAt)
+		s.charges[c.ID] = c
 	}
+	s.donations[d.Signature] = d
 	if a != nil {
 		s.alerts[a.ID] = *a
 	}

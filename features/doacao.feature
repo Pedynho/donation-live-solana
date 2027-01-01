@@ -78,3 +78,11 @@ Funcionalidade: Doação em cripto vira alerta com voz na live
     Quando o streamer pula o alerta
     Então o overlay recebe alert.skip
     E o overlay recebe um alerta de "Bia" de "1 SOL" com a mensagem "segunda"
+
+  Cenário: Referência já paga, citada de novo, vira doação anônima
+    Dado uma cobrança de "Fulano" de 1 SOL com a mensagem "primeira" já paga
+    Então o overlay recebe um alerta de "Fulano" de "1 SOL" com a mensagem "primeira"
+    Quando o overlay termina o alerta
+    E outra transação de 1 SOL cita a referência da cobrança já paga
+    Então o overlay recebe um alerta anônimo de "1 SOL"
+    E a doação nova não fica ligada à cobrança

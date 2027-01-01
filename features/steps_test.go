@@ -153,6 +153,17 @@ func (w *world) txSeenTimes(amount, asset string, n int) error {
 	return nil
 }
 
+func (w *world) notLinkedToCharge() error {
+	d, err := w.store.GetDonation(w.ctx, w.lastSig)
+	if err != nil {
+		return err
+	}
+	if d.ChargeID != "" || !d.Anonymous || d.DonorName != "" || d.Message != "" {
+		return fmt.Errorf("doação ligada à cobrança: %+v", d)
+	}
+	return nil
+}
+
 func (w *world) anonTransfer(amount, asset string) error {
 	_, err := w.pay(amount, asset, "")
 	return err
@@ -317,6 +328,8 @@ func initializeScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^uma cobrança de "([^"]*)" de (\S+) (SOL|USDC) com a mensagem "([^"]*)" já paga$`, w.paidCharge)
 	sc.Step(`^a transação de (\S+) (SOL|USDC) com a referência da cobrança é finalizada$`, w.txFinalized)
 	sc.Step(`^a transação de (\S+) (SOL|USDC) com a referência da cobrança é vista (\d+) vezes$`, w.txSeenTimes)
+	sc.Step(`^outra transação de (\S+) (SOL|USDC) cita a referência da cobrança já paga$`, w.txFinalized)
+	sc.Step(`^a doação nova não fica ligada à cobrança$`, w.notLinkedToCharge)
 	sc.Step(`^chega uma transferência de (\S+) (SOL|USDC) sem referência$`, w.anonTransfer)
 	sc.Step(`^o overlay recebe um alerta de "([^"]*)" de "([^"]*)" com a mensagem "([^"]*)"$`, w.receivesAlert)
 	sc.Step(`^o overlay recebe um alerta anônimo de "([^"]*)"$`, w.receivesAnon)

@@ -15,6 +15,10 @@ var ErrNotFinalized = errors.New("transaction not finalized yet")
 // ErrNotFound is returned by stores for missing records.
 var ErrNotFound = errors.New("not found")
 
+// ErrChargeAlreadyPaid is returned by RecordDonation when the donation cites a charge that another
+// transaction already paid. Nothing is written; the caller records the money as anonymous.
+var ErrChargeAlreadyPaid = errors.New("charge already paid")
+
 // ErrConflict is returned when a compare-and-set update finds another status.
 var ErrConflict = errors.New("conflict: status changed")
 
@@ -57,9 +61,11 @@ type RecordDonationResult struct{ Created bool }
 
 // Store is the persistence port. RecordDonation must be atomic and idempotent by signature:
 // it writes the donation, marks the charge paid and writes the alert (outbox) in one transaction.
+// If the charge was already paid by another signature it writes nothing and returns ErrChargeAlreadyPaid.
 type Store interface {
 	CreateCharge(ctx context.Context, c domain.Charge) error
 	GetCharge(ctx context.Context, id string) (domain.Charge, error)
+	// ChargeByReference finds a charge that is not paid yet among the references.
 	ChargeByReference(ctx context.Context, references []string) (domain.Charge, error)
 
 	RecordDonation(ctx context.Context, d domain.Donation, alert *domain.Alert) (RecordDonationResult, error)
