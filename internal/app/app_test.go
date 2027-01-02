@@ -64,7 +64,7 @@ func (e *env) alerts(t *testing.T) []domain.Alert {
 func TestCreateChargeBuildsSolanaPayLink(t *testing.T) {
 	e := newEnv()
 	sol := e.charge(t, "sol", "0,5", "oi")
-	if sol.SolanaPayURL != "solana:"+wallet+"?amount=0.5&reference=Ref0001&label=Live+do+Afonso" {
+	if sol.SolanaPayURL != "solana:"+wallet+"?amount=0.5&reference=Ref0001&label=Live%20do%20Afonso" {
 		t.Fatalf("SOL link: %s", sol.SolanaPayURL)
 	}
 	usdc := e.charge(t, "USDC", "5", "")
@@ -199,5 +199,139 @@ func TestNotFinalizedAsksForRetry(t *testing.T) {
 	}
 	if out, err := e.handler.Handle(context.Background(), "sig1"); err != nil || out != app.OutcomeAlert {
 		t.Fatalf("second try: %s %v", out, err)
+	}
+}
+
+func TestSolanaPayLabelEncodesSpacesAsPercent20(t *testing.T) {
+	st := app.DefaultSettings()
+	st.WalletAddress = wallet
+	st.LiveLabel = "Live do Afonso & cia + 1"
+	c := domain.Charge{Amount: domain.Amount{Asset: domain.SOL, Units: 500_000_000}, Reference: "Ref"}
+	got := app.SolanaPayURL(c, st)
+	if !strings.HasSuffix(got, "&label=Live%20do%20Afonso%20%26%20cia%20%2B%201") {
+		t.Fatalf("label: %s", got)
+	}
+}
+
+func TestAnonymousChargeReachesOverlayAsAnonymousAndIsPaid(t *testing.T) {
+	for _, name := range []string{"", "Anônimo"} {
+		e := newEnv()
+		v, err := e.charges.Create(context.Background(), app.CreateChargeInput{DonorName: name, Message: "segredo", Asset: "SOL", Amount: "0.5"})
+		if err != nil {
+			t.Fatalf("%q: %v", name, err)
+		}
+		if !v.Charge.Anonymous() || v.Charge.Message != "" {
+			t.Fatalf("%q: charge should be anonymous without message: %+v", name, v.Charge)
+		}
+		e.chain.Add(apptest.SOLTransfer("sig1", payer, wallet, 500_000_000, v.Charge.Reference), 0)
+		if out, err := e.handler.Handle(context.Background(), "sig1"); err != nil || out != app.OutcomeAlert {
+			t.Fatalf("%q: out=%s err=%v", name, out, err)
+		}
+		al := e.alerts(t)
+		if len(al) != 1 || !al[0].Anonymous || al[0].DonorName != "" || al[0].Message != "" {
+			t.Fatalf("%q: want anonymous alert, got %+v", name, al)
+		}
+		d, _ := e.store.GetDonation(context.Background(), "sig1")
+		if !d.Anonymous || d.ChargeID != v.Charge.ID {
+			t.Fatalf("%q: donation should be anonymous and linked to the charge: %+v", name, d)
+		}
+		if got, _ := e.charges.Get(context.Background(), v.Charge.ID); got.Status != domain.ChargePaid {
+			t.Fatalf("%q: charge status %s", name, got.Status)
+		}
+	}
+}
+
+func confirmingEnv(perSecond int) (*env, *[]string) {
+	e := newEnv()
+	var seen []string
+	e.settings.ConfirmCheckInterval = 3 * time.Second
+	e.settings.ConfirmChecksPerSecond = perSecond
+	e.charges.Settings = e.settings
+	e.charges.Chain = e.chain
+	e.charges.OnSeen = func(sig string) { seen = append(seen, sig) }
+	return e, &seen
+}
+
+func TestChargeReadsConfirmingWhenPaymentSeenButNotFinalized(t *testing.T) {
+	e, seen := confirmingEnv(5)
+	ctx := context.Background()
+	c := e.charge(t, "SOL", "0.5", "oi")
+	if v, _ := e.charges.Get(ctx, c.Charge.ID); v.Status != domain.ChargePending {
+		t.Fatalf("nothing on chain yet: %s", v.Status)
+	}
+	e.clock.Advance(3 * time.Second)
+	e.chain.Add(apptest.SOLTransfer("sig1", payer, wallet, 500_000_000, c.Charge.Reference), 5) // confirmed, not finalized
+	v, _ := e.charges.Get(ctx, c.Charge.ID)
+	if v.Status != domain.ChargeConfirming {
+		t.Fatalf("want confirming, got %s", v.Status)
+	}
+	if len(*seen) != 1 || (*seen)[0] != "sig1" {
+		t.Fatalf("the seen signature should be handed to the ingestor: %v", *seen)
+	}
+	calls := e.chain.ConfirmedCalls()
+	e.clock.Advance(time.Second)
+	if v, _ := e.charges.Get(ctx, c.Charge.ID); v.Status != domain.ChargeConfirming {
+		t.Fatalf("still confirming, got %s", v.Status)
+	}
+	if e.chain.ConfirmedCalls() != calls {
+		t.Fatal("once seen, the chain is not asked again")
+	}
+	if _, err := e.handler.Handle(ctx, "sig1"); !errors.Is(err, app.ErrNotFinalized) {
+		t.Fatalf("not finalized yet: %v", err)
+	}
+	e.chain.Add(apptest.SOLTransfer("sig1", payer, wallet, 500_000_000, c.Charge.Reference), 0)
+	if _, err := e.handler.Handle(ctx, "sig1"); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := e.charges.Get(ctx, c.Charge.ID); v.Status != domain.ChargePaid {
+		t.Fatalf("want paid, got %s", v.Status)
+	}
+}
+
+func TestConfirmingLookupIsThrottled(t *testing.T) {
+	e, _ := confirmingEnv(1)
+	ctx := context.Background()
+	a := e.charge(t, "SOL", "0.5", "")
+	b := e.charge(t, "SOL", "0.5", "")
+	_, _ = e.charges.Get(ctx, a.Charge.ID)
+	_, _ = e.charges.Get(ctx, a.Charge.ID)
+	if n := e.chain.ConfirmedCalls(); n != 1 {
+		t.Fatalf("one lookup per charge per interval, got %d", n)
+	}
+	_, _ = e.charges.Get(ctx, b.Charge.ID)
+	if n := e.chain.ConfirmedCalls(); n != 1 {
+		t.Fatalf("global budget of 1 per second, got %d lookups", n)
+	}
+	e.clock.Advance(3 * time.Second)
+	_, _ = e.charges.Get(ctx, b.Charge.ID)
+	_, _ = e.charges.Get(ctx, a.Charge.ID)
+	if n := e.chain.ConfirmedCalls(); n != 2 {
+		t.Fatalf("next second: one more lookup, got %d", n)
+	}
+}
+
+func TestConfirmingIgnoresFailedTransactionsAndChainErrors(t *testing.T) {
+	e, seen := confirmingEnv(5)
+	ctx := context.Background()
+	c := e.charge(t, "SOL", "0.5", "")
+	failed := apptest.SOLTransfer("sigF", payer, wallet, 500_000_000, c.Charge.Reference)
+	failed.Failed = true
+	e.chain.Add(failed, 5)
+	if v, _ := e.charges.Get(ctx, c.Charge.ID); v.Status != domain.ChargePending || len(*seen) != 0 {
+		t.Fatalf("a failed transaction is not a payment: %s %v", v.Status, *seen)
+	}
+	e.chain.FailConfirmed(errors.New("rpc down"))
+	e.clock.Advance(3 * time.Second)
+	if v, err := e.charges.Get(ctx, c.Charge.ID); err != nil || v.Status != domain.ChargePending {
+		t.Fatalf("a chain error keeps the last status: %s %v", v.Status, err)
+	}
+}
+
+func TestConfirmingLookupOffWithoutChainOrBudget(t *testing.T) {
+	e, _ := confirmingEnv(0)
+	c := e.charge(t, "SOL", "0.5", "")
+	e.chain.Add(apptest.SOLTransfer("sig1", payer, wallet, 500_000_000, c.Charge.Reference), 5)
+	if v, _ := e.charges.Get(context.Background(), c.Charge.ID); v.Status != domain.ChargePending || e.chain.ConfirmedCalls() != 0 {
+		t.Fatalf("CONFIRM_CHECKS_PER_SECOND=0 turns the lookup off: %s", v.Status)
 	}
 }

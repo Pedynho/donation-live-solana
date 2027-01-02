@@ -110,6 +110,26 @@ func TestRecentSignatures(t *testing.T) {
 	}
 }
 
+func TestConfirmedSignaturesUsesConfirmedCommitment(t *testing.T) {
+	var opts map[string]any
+	var addr string
+	c := server(t, func(m string, p []json.RawMessage) string {
+		_ = json.Unmarshal(p[0], &addr)
+		_ = json.Unmarshal(p[1], &opts)
+		return `{"jsonrpc":"2.0","id":1,"result":[{"signature":"s2","slot":2,"err":null,"confirmationStatus":"confirmed"},{"signature":"s1","slot":1,"err":{"x":1}}]}`
+	})
+	got, err := c.ConfirmedSignatures(context.Background(), "Ref1", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if addr != "Ref1" || opts["commitment"] != "confirmed" || opts["limit"] != float64(5) {
+		t.Fatalf("addr %q opts %v", addr, opts)
+	}
+	if len(got) != 2 || got[0].Signature != "s2" || got[0].Failed || !got[1].Failed {
+		t.Fatalf("got %+v", got)
+	}
+}
+
 // Finding 1 of docs/security-review-2027-01.md: the Helius key lives in the URL query and must
 // never reach an error message or a log line.
 func TestNetworkErrorDoesNotLeakAPIKey(t *testing.T) {

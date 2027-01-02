@@ -4,6 +4,7 @@ package features
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -60,7 +61,7 @@ func (w *world) start() {
 	prep := &app.AlertPreparer{Store: w.store, Voices: []app.SpeechSynthesizer{w.google, w.piper},
 		Audio: &apptest.AudioStore{}, Filter: filter, Clock: w.clock, OnReady: w.disp.Wake, Wake: app.NewSignal(), Log: quiet}
 	w.charges = &app.ChargeService{Store: w.store, IDs: ids, Refs: &apptest.Seq{Prefix: "Ref"}, Clock: w.clock,
-		Settings: w.settings, Filter: filter}
+		Settings: w.settings, Filter: filter, Chain: w.chain, Log: quiet}
 	w.handler = &app.TransactionHandler{Store: w.store, Chain: w.chain, IDs: ids, Clock: w.clock, Settings: w.settings,
 		Filter: filter, OnAlertQueued: prep.Wake.Notify, Log: quiet}
 	go w.disp.Run(w.ctx)
@@ -132,6 +133,35 @@ func (w *world) paidCharge(name, amount, asset, message string) error {
 		return err
 	}
 	_, err := w.pay(amount, asset, w.charge.Charge.Reference)
+	return err
+}
+
+func (w *world) anonCharge(amount, asset, message string) error {
+	return w.newCharge("", amount, asset, message)
+}
+
+// txConfirmed puts a transaction on the chain that is confirmed but not finalized yet.
+func (w *world) txConfirmed(amount, asset string) error {
+	a, err := domain.ParseAmount(domain.Asset(asset), amount)
+	if err != nil {
+		return err
+	}
+	w.sigN++
+	w.lastSig = fmt.Sprintf("sig%03d", w.sigN)
+	w.chain.Add(apptest.SOLTransfer(w.lastSig, payer, wallet, a.Units, w.charge.Charge.Reference), 1000)
+	if _, err := w.handler.Handle(w.ctx, w.lastSig); !errors.Is(err, app.ErrNotFinalized) {
+		return fmt.Errorf("a transação não deveria estar finalizada: %v", err)
+	}
+	return nil
+}
+
+func (w *world) lastTxFinalized() error {
+	tx, err := w.chain.Transaction(w.lastSig)
+	if err != nil {
+		return err
+	}
+	w.chain.Add(tx, 0)
+	_, err = w.handler.Handle(w.ctx, w.lastSig)
 	return err
 }
 
@@ -349,6 +379,10 @@ func initializeScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^uma cobrança de "([^"]*)" de (\S+) (SOL|USDC) com a mensagem "([^"]*)"$`, w.newCharge)
 	sc.Step(`^uma cobrança de "([^"]*)" de (\S+) (SOL|USDC) com a mensagem "([^"]*)" já paga$`, w.paidCharge)
 	sc.Step(`^a transação de (\S+) (SOL|USDC) com a referência da cobrança é finalizada$`, w.txFinalized)
+	sc.Step(`^uma cobrança sem nome de (\S+) (SOL|USDC) com a mensagem "([^"]*)"$`, w.anonCharge)
+	sc.Step(`^a transação de (\S+) (SOL|USDC) com a referência da cobrança é confirmada e ainda não finalizada$`, w.txConfirmed)
+	sc.Step(`^a transação é finalizada$`, w.lastTxFinalized)
+	sc.Step(`^a cobrança aparece como confirmando$`, w.chargeStatus(domain.ChargeConfirming))
 	sc.Step(`^a transação de (\S+) (SOL|USDC) com a referência da cobrança é vista (\d+) vezes$`, w.txSeenTimes)
 	sc.Step(`^outra transação de (\S+) (SOL|USDC) cita a referência da cobrança já paga$`, w.txFinalized)
 	sc.Step(`^a doação nova não fica ligada à cobrança$`, w.notLinkedToCharge)

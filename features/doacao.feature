@@ -96,3 +96,19 @@ Funcionalidade: Doação em cripto vira alerta com voz na live
     Quando a carteira do streamer assina uma transação que aumenta o próprio saldo em 2 SOL
     Então o overlay não recebe alerta
     E nenhuma doação é gravada para essa transação
+
+  Cenário: Doação sem nome chega ao overlay como anônima
+    Dado uma cobrança sem nome de 1 SOL com a mensagem "segredo"
+    Quando a transação de 1 SOL com a referência da cobrança é finalizada
+    Então o overlay recebe um alerta anônimo de "1 SOL"
+    E a voz fala "Doação anônima de 1 SOL"
+    E a cobrança fica paga
+
+  Cenário: Pagamento visto e ainda não finalizado aparece como confirmando
+    Dado uma cobrança de "Fulano" de 0.5 SOL com a mensagem "oi"
+    Quando a transação de 0.5 SOL com a referência da cobrança é confirmada e ainda não finalizada
+    Então a cobrança aparece como confirmando
+    E o overlay não recebe alerta
+    Quando a transação é finalizada
+    Então o overlay recebe um alerta de "Fulano" de "0,5 SOL" com a mensagem "oi"
+    E a cobrança fica paga

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Pedynho/donation-live-solana/internal/app"
 	"github.com/Pedynho/donation-live-solana/internal/domain"
@@ -34,8 +35,16 @@ type Config struct {
 	LogLevel          string
 	ChargeRateLimit   int  // POST /api/charges per minute per client; 0 turns the limit off
 	TrustProxy        bool // read the client IP from X-Forwarded-For (only behind Caddy)
+	// CORSAllowedOrigins may call the donor routes from another domain; empty sends no CORS headers.
+	CORSAllowedOrigins []string
+	// StreamerName and StreamerAvatarURL appear at the top of the donation page (GET /api/config).
+	StreamerName      string
+	StreamerAvatarURL string
 	Settings          app.Settings
 }
+
+// MaxStreamerNameRunes bounds STREAMER_NAME.
+const MaxStreamerNameRunes = 60
 
 func env(key, def string) string {
 	if v, ok := os.LookupEnv(key); ok && strings.TrimSpace(v) != "" {
@@ -108,6 +117,30 @@ func LoadConfig() (Config, error) {
 			errs = append(errs, errors.New("CHARGE_RATE_LIMIT must be a number of charges per minute (0 turns it off)"))
 		}
 		c.ChargeRateLimit = n
+	}
+	c.CORSAllowedOrigins = list(env("CORS_ALLOWED_ORIGINS", ""))
+	for _, o := range c.CORSAllowedOrigins {
+		if err := checkOrigin(o, sandbox); err != nil {
+			errs = append(errs, fmt.Errorf("CORS_ALLOWED_ORIGINS: %q %w", o, err))
+		}
+	}
+	c.StreamerName = env("STREAMER_NAME", "")
+	if utf8.RuneCountInString(c.StreamerName) > MaxStreamerNameRunes {
+		errs = append(errs, fmt.Errorf("STREAMER_NAME must have at most %d characters", MaxStreamerNameRunes))
+	}
+	c.StreamerAvatarURL = env("STREAMER_AVATAR_URL", "")
+	if c.StreamerAvatarURL != "" {
+		if err := checkPublicURL(c.StreamerAvatarURL, sandbox); err != nil {
+			errs = append(errs, fmt.Errorf("STREAMER_AVATAR_URL %w", err))
+		}
+	}
+	st.ConfirmCheckInterval = envDuration("CONFIRM_CHECK_INTERVAL", st.ConfirmCheckInterval, &errs)
+	if v := env("CONFIRM_CHECKS_PER_SECOND", ""); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			errs = append(errs, errors.New("CONFIRM_CHECKS_PER_SECOND must be a number of chain lookups per second (0 turns the confirming status off)"))
+		}
+		st.ConfirmChecksPerSecond = n
 	}
 	st.ChargeRetention = envDuration("CHARGE_RETENTION", st.ChargeRetention, &errs)
 	st.AudioRetention = envDuration("AUDIO_RETENTION", st.AudioRetention, &errs)
@@ -182,6 +215,39 @@ func LoadConfig() (Config, error) {
 		}
 	}
 	return c, errors.Join(errs...)
+}
+
+// localHost reports whether host (without port) is this machine.
+func localHost(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
+// checkOrigin accepts scheme://host[:port] with nothing else: https, or http for localhost in the
+// sandbox. "*" and "null" are refused on purpose.
+func checkOrigin(o string, sandbox bool) error {
+	u, err := url.Parse(o)
+	if err != nil || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("must be an origin like https://doar.example.com (scheme and host only, no * or path)")
+	}
+	switch {
+	case u.Scheme == "https":
+		return nil
+	case u.Scheme == "http" && sandbox && localHost(u.Hostname()):
+		return nil
+	}
+	return errors.New("must use https (http only for localhost in the sandbox)")
+}
+
+// checkPublicURL accepts an https URL without credentials (http for localhost in the sandbox).
+func checkPublicURL(v string, sandbox bool) error {
+	u, err := url.Parse(v)
+	if err != nil || u.Host == "" || u.User != nil {
+		return errors.New("must be an https:// address without user or password")
+	}
+	if u.Scheme == "https" || (u.Scheme == "http" && sandbox && localHost(u.Hostname())) {
+		return nil
+	}
+	return errors.New("must be an https:// address (http only for localhost in the sandbox)")
 }
 
 // MinTokenLength is the shortest OVERLAY_TOKEN or ADMIN_TOKEN accepted outside the sandbox

@@ -251,6 +251,16 @@ func (c *Client) RecentSignatures(ctx context.Context, address, before, until st
 	if until != "" {
 		opts["until"] = until
 	}
+	return c.signatures(ctx, address, opts)
+}
+
+// ConfirmedSignatures calls getSignaturesForAddress with commitment confirmed (the Solana Pay
+// way to find a payment by its reference before it is finalized).
+func (c *Client) ConfirmedSignatures(ctx context.Context, address string, limit int) ([]app.SignatureInfo, error) {
+	return c.signatures(ctx, address, map[string]any{"commitment": "confirmed", "limit": limit})
+}
+
+func (c *Client) signatures(ctx context.Context, address string, opts map[string]any) ([]app.SignatureInfo, error) {
 	var res []struct {
 		Signature string          `json:"signature"`
 		Slot      uint64          `json:"slot"`

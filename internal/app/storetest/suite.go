@@ -160,6 +160,44 @@ func Run(t *testing.T, newStore func(t *testing.T) app.Store) {
 		}
 	})
 
+	t.Run("mark charge seen once, only while pending", func(t *testing.T) {
+		s := newStore(t)
+		c := charge(s, "seen")
+		at := t0.Add(time.Minute)
+		if ok, err := s.MarkChargeSeen(ctx, c.ID, "sig-seen-1-"+uniq, at); err != nil || !ok {
+			t.Fatalf("first mark: %v %v", ok, err)
+		}
+		if ok, err := s.MarkChargeSeen(ctx, c.ID, "sig-seen-2-"+uniq, at.Add(time.Second)); err != nil || ok {
+			t.Fatalf("second mark must not write: %v %v", ok, err)
+		}
+		got, err := s.GetCharge(ctx, c.ID)
+		if err != nil || got.SeenAt == nil || !got.SeenAt.Equal(at) || got.SeenSignature != "sig-seen-1-"+uniq {
+			t.Fatalf("seen not stored: %+v %v", got, err)
+		}
+		if got.Status != domain.ChargePending {
+			t.Fatal("being seen does not change the stored status")
+		}
+		if _, err := s.ChargeByReference(ctx, []string{c.Reference}); err != nil {
+			t.Fatalf("a seen charge can still be paid: %v", err)
+		}
+		paid := charge(s, "seenpaid")
+		if _, err := s.RecordDonation(ctx, domain.Donation{Signature: "sig-seenpaid-" + uniq, ChargeID: paid.ID,
+			StreamerID: "default", Amount: paid.Amount, CreatedAt: t0}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := s.MarkChargeSeen(ctx, paid.ID, "late-"+uniq, at); err != nil || ok {
+			t.Fatalf("a paid charge is not marked: %v %v", ok, err)
+		}
+		anon := domain.Charge{ID: "anon" + uniq, StreamerID: "default", Amount: paid.Amount,
+			Reference: "ref-anon" + uniq, Status: domain.ChargePending, CreatedAt: t0, ExpiresAt: t0.Add(15 * time.Minute)}
+		if err := s.CreateCharge(ctx, anon); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.GetCharge(ctx, anon.ID); err != nil || !got.Anonymous() || got.Message != "" {
+			t.Fatalf("anonymous charge round trip: %+v %v", got, err)
+		}
+	})
+
 	t.Run("below minimum donation without alert", func(t *testing.T) {
 		s := newStore(t)
 		sig := "sig-b-" + uniq

@@ -80,6 +80,7 @@ func (h *TransactionHandler) Handle(ctx context.Context, signature string) (Outc
 	if haveCharge {
 		if amt, ok := credits[charge.Amount.Asset]; ok {
 			d.ChargeID, d.DonorName, d.Message, d.Amount = charge.ID, charge.DonorName, charge.Message, amt
+			d.Anonymous = charge.Anonymous() // the donor left the name empty: anonymous card
 		} else {
 			// Paid in another token than the charge asked: not accepted as the charge (BDD scenario);
 			// the money arrived, so it is kept as an anonymous donation.
