@@ -1,6 +1,7 @@
 // Command sandboxctl drives the sandbox: it simulates donations and acts as a test overlay.
 //
 //	sandboxctl donate --name Fulano --message "Salve" --asset SOL --amount 0.5
+//	sandboxctl donate --name "" --asset SOL --amount 0.5   # anonymous (no name)
 //	sandboxctl anon --asset USDC --amount 5
 //	sandboxctl watch           # connects as an overlay and prints alerts
 //	sandboxctl e2e             # full flow check, exits 1 on failure
@@ -125,11 +126,15 @@ type charge struct {
 	Payment *struct {
 		BelowMinimum bool `json:"belowMinimum"`
 	} `json:"payment"`
-	ID           string `json:"id"`
-	Status       string `json:"status"`
-	Reference    string `json:"reference"`
-	SolanaPayURL string `json:"solanaPayUrl"`
-	Signature    string `json:"signature"`
+	ID           string  `json:"id"`
+	Status       string  `json:"status"`
+	DonorName    *string `json:"donorName"`
+	Anonymous    bool    `json:"anonymous"`
+	Reference    string  `json:"reference"`
+	SolanaPayURL string  `json:"solanaPayUrl"`
+	Signature    string  `json:"signature"`
+	// SawConfirming is set by donate when the charge read "confirming" while it waited.
+	SawConfirming bool `json:"-"`
 }
 
 func transfer(ctx context.Context, o opts, asset, amount, ref string) (string, error) {
@@ -143,7 +148,11 @@ func transfer(ctx context.Context, o opts, asset, amount, ref string) (string, e
 // donate opens a charge on the service and pays it on the mock chain with the charge's reference.
 func donate(ctx context.Context, o opts, name, message, asset, amount, pay, payAsset string, wait time.Duration) (charge, error) {
 	var c charge
-	if err := postJSON(ctx, o.api+"/api/charges", "", map[string]string{"donorName": name, "message": message, "asset": asset, "amount": amount}, &c); err != nil {
+	body := map[string]any{"donorName": name, "message": message, "asset": asset, "amount": amount}
+	if name == "" {
+		body["donorName"] = nil // anonymous
+	}
+	if err := postJSON(ctx, o.api+"/api/charges", "", body, &c); err != nil {
 		return c, err
 	}
 	fmt.Printf("cobrança %s criada\n  link: %s\n", c.ID, c.SolanaPayURL)
@@ -163,8 +172,13 @@ func donate(ctx context.Context, o opts, name, message, asset, amount, pay, payA
 	}
 	deadline := time.Now().Add(wait)
 	for time.Now().Before(deadline) {
+		saw := c.SawConfirming
 		if err := getJSON(ctx, o.api+"/api/charges/"+c.ID, &c); err != nil {
 			return c, err
+		}
+		c.SawConfirming = saw || c.Status == "confirming"
+		if c.Status == "confirming" && !saw {
+			fmt.Printf("cobrança confirmando (transação vista, ainda não finalizada)\n")
 		}
 		if c.Status == "paid" {
 			fmt.Printf("cobrança paga (transação finalizada e registrada)\n")
@@ -173,6 +187,33 @@ func donate(ctx context.Context, o opts, name, message, asset, amount, pay, payA
 		time.Sleep(500 * time.Millisecond)
 	}
 	return c, fmt.Errorf("cobrança %s ainda %s depois de %s", c.ID, c.Status, wait)
+}
+
+// checkCORS sends a preflight from the allowed origin and one from another origin.
+func checkCORS(ctx context.Context, o opts, origin string) error {
+	preflight := func(from string) (string, error) {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodOptions, o.api+"/api/charges", nil)
+		req.Header.Set("Origin", from)
+		req.Header.Set("Access-Control-Request-Method", "POST")
+		req.Header.Set("Access-Control-Request-Headers", "content-type")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return "", err
+		}
+		resp.Body.Close()
+		return resp.Header.Get("Access-Control-Allow-Origin"), nil
+	}
+	got, err := preflight(origin)
+	if err != nil {
+		return err
+	}
+	if got != origin {
+		return fmt.Errorf("CORS: preflight de %s recebeu Access-Control-Allow-Origin %q", origin, got)
+	}
+	if got, _ := preflight("https://outra-origem.example"); got != "" {
+		return fmt.Errorf("CORS: outra origem recebeu %q", got)
+	}
+	return nil
 }
 
 type play struct {
@@ -312,6 +353,27 @@ func e2e(ctx context.Context, o opts) error {
 		return p, nil
 	}
 
+	step("configuração da página do doador")
+	var cfg struct {
+		Streamer struct {
+			Name      *string `json:"name"`
+			AvatarURL *string `json:"avatarUrl"`
+		} `json:"streamer"`
+	}
+	if err := getJSON(ctx, o.api+"/api/config", &cfg); err != nil {
+		return err
+	}
+	if cfg.Streamer.Name == nil || *cfg.Streamer.Name == "" {
+		return errors.New("GET /api/config deveria trazer streamer.name no sandbox")
+	}
+	ok(fmt.Sprintf("streamer.name=%q", *cfg.Streamer.Name))
+	if origin := getenv("SANDBOX_CORS_ORIGIN", "http://localhost:5173"); origin != "" {
+		if err := checkCORS(ctx, o, origin); err != nil {
+			return err
+		}
+		ok("CORS liberado para " + origin + " e negado para outra origem")
+	}
+
 	step("doação em SOL com mensagem, paga e finalizada")
 	name := fmt.Sprintf("E2E %d", time.Now().Unix()%100000)
 	c, err := donate(ctx, o, name, "Teste de ponta a ponta", "SOL", "0.5", "", "", 60*time.Second)
@@ -348,6 +410,32 @@ func e2e(ctx context.Context, o opts) error {
 		return fmt.Errorf("áudio: status %d, %d bytes, CORS %q", resp.StatusCode, len(audio), resp.Header.Get("Access-Control-Allow-Origin"))
 	}
 	ok(fmt.Sprintf("cobrança %s paga, alert.play recebido, áudio de %d bytes com CORS", c.ID, len(audio)))
+	if !c.SawConfirming {
+		return errors.New("a cobrança deveria passar por status confirming antes de paid")
+	}
+	ok("status confirming visto antes de paid")
+	if !strings.Contains(c.SolanaPayURL, "label=") || strings.Contains(c.SolanaPayURL, "+") {
+		return fmt.Errorf("label do link Solana Pay deveria usar %%20: %s", c.SolanaPayURL)
+	}
+	ok("label do link Solana Pay com %20")
+
+	step("doação sem nome: cobrança anônima chega ao overlay como anônima")
+	anon, err := donate(ctx, o, "", "mensagem que não deve aparecer", "SOL", "0.2", "", "", 60*time.Second)
+	if err != nil {
+		return err
+	}
+	if !anon.Anonymous || anon.DonorName != nil {
+		return fmt.Errorf("cobrança sem nome deveria vir anonymous=true e donorName null: %+v", anon)
+	}
+	if _, err := expect("sem nome", func(p play) error {
+		if p.DonorName != nil || p.Message != nil || p.Amount.Display != "0,2 SOL" {
+			return fmt.Errorf("sem nome deveria chegar com donorName e message null: %s", p)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	ok("cobrança paga e alerta anônimo (donorName e message null)")
 
 	step("doação em USDC, doador mudou o valor na carteira")
 	_, err = donate(ctx, o, name+" U", "", "USDC", "5", "7.25", "", 60*time.Second)

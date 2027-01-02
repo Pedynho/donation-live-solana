@@ -264,8 +264,12 @@ func (c *Chain) rpc(w http.ResponseWriter, r *http.Request) {
 			if t.failed {
 				e = map[string]any{"InstructionError": []any{0, map[string]any{"Custom": 1}}}
 			}
+			status := "confirmed"
+			if c.finalized(t) {
+				status = "finalized"
+			}
 			out = append(out, map[string]any{"signature": t.sig, "slot": t.slot, "err": e,
-				"blockTime": t.created.Unix(), "confirmationStatus": "finalized", "memo": nil})
+				"blockTime": t.created.Unix(), "confirmationStatus": status, "memo": nil})
 			if len(out) == opts.Limit {
 				break
 			}

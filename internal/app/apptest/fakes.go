@@ -42,6 +42,8 @@ type Chain struct {
 	txs       map[string]*app.ChainTransaction
 	pending   map[string]int // FinalizedTransaction returns ErrNotFinalized this many more times
 	byAddress map[string][]string
+	confirmed int
+	confErr   error
 }
 
 func NewChain() *Chain {
@@ -49,11 +51,16 @@ func NewChain() *Chain {
 }
 
 // Add stores a transaction; notFinalizedTimes makes the first reads return ErrNotFinalized.
+// Adding the same signature again only changes that count.
 func (c *Chain) Add(tx *app.ChainTransaction, notFinalizedTimes int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	_, known := c.txs[tx.Signature]
 	c.txs[tx.Signature] = tx
 	c.pending[tx.Signature] = notFinalizedTimes
+	if known { // same transaction, now with another finality
+		return
+	}
 	for _, k := range tx.AccountKeys {
 		c.byAddress[k] = append([]string{tx.Signature}, c.byAddress[k]...)
 	}
@@ -92,6 +99,49 @@ func (c *Chain) RecentSignatures(_ context.Context, addr, before, until string, 
 		}
 	}
 	return out, nil
+}
+
+// Transaction returns a stored transaction whether or not it is finalized.
+func (c *Chain) Transaction(sig string) (*app.ChainTransaction, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	tx, ok := c.txs[sig]
+	if !ok {
+		return nil, errors.New("unknown transaction " + sig)
+	}
+	return tx, nil
+}
+
+// ConfirmedSignatures lists every transaction citing addr, finalized or not (newest first).
+func (c *Chain) ConfirmedSignatures(_ context.Context, addr string, limit int) ([]app.SignatureInfo, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.confirmed++
+	if c.confErr != nil {
+		return nil, c.confErr
+	}
+	var out []app.SignatureInfo
+	for _, s := range c.byAddress[addr] {
+		out = append(out, app.SignatureInfo{Signature: s, Failed: c.txs[s].Failed})
+		if len(out) == limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+// ConfirmedCalls counts ConfirmedSignatures calls.
+func (c *Chain) ConfirmedCalls() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.confirmed
+}
+
+// FailConfirmed makes ConfirmedSignatures return err (nil to stop failing).
+func (c *Chain) FailConfirmed(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.confErr = err
 }
 
 // SOLTransfer builds a transaction that moves lamports from a payer to to, citing refs.

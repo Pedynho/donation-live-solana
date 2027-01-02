@@ -95,3 +95,79 @@ func TestSandboxKeepsFixedTokens(t *testing.T) {
 		t.Fatalf("sandbox rejected: %v", err)
 	}
 }
+
+func TestDonorPageSettings(t *testing.T) {
+	liveEnv(t)
+	t.Setenv("CORS_ALLOWED_ORIGINS", "https://doar.example.com, https://www.doar.example.com:8443")
+	t.Setenv("STREAMER_NAME", "  Afonso  ")
+	t.Setenv("STREAMER_AVATAR_URL", "https://cdn.example.com/afonso.png")
+	t.Setenv("CONFIRM_CHECK_INTERVAL", "5s")
+	t.Setenv("CONFIRM_CHECKS_PER_SECOND", "2")
+	c, err := LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.CORSAllowedOrigins) != 2 || c.CORSAllowedOrigins[1] != "https://www.doar.example.com:8443" {
+		t.Fatalf("origins %v", c.CORSAllowedOrigins)
+	}
+	if c.StreamerName != "Afonso" || c.StreamerAvatarURL != "https://cdn.example.com/afonso.png" {
+		t.Fatalf("streamer %q %q", c.StreamerName, c.StreamerAvatarURL)
+	}
+	if c.Settings.ConfirmCheckInterval.String() != "5s" || c.Settings.ConfirmChecksPerSecond != 2 {
+		t.Fatalf("confirm %v %d", c.Settings.ConfirmCheckInterval, c.Settings.ConfirmChecksPerSecond)
+	}
+}
+
+func TestDonorPageSettingsDefaults(t *testing.T) {
+	liveEnv(t)
+	c, err := LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.CORSAllowedOrigins) != 0 || c.StreamerName != "" || c.StreamerAvatarURL != "" {
+		t.Fatalf("CORS and streamer must be empty by default: %+v", c)
+	}
+	if c.Settings.ConfirmChecksPerSecond != 5 || c.Settings.ConfirmCheckInterval.String() != "3s" {
+		t.Fatalf("confirm defaults %v %d", c.Settings.ConfirmCheckInterval, c.Settings.ConfirmChecksPerSecond)
+	}
+}
+
+func TestDonorPageSettingsRejected(t *testing.T) {
+	cases := map[string][2]string{
+		"wildcard origin":            {"CORS_ALLOWED_ORIGINS", "*"},
+		"origin with path":           {"CORS_ALLOWED_ORIGINS", "https://doar.example.com/pagina"},
+		"http origin in live mode":   {"CORS_ALLOWED_ORIGINS", "http://doar.example.com"},
+		"origin with credentials":    {"CORS_ALLOWED_ORIGINS", "https://user:pw@doar.example.com"},
+		"null origin":                {"CORS_ALLOWED_ORIGINS", "null"},
+		"http avatar in live mode":   {"STREAMER_AVATAR_URL", "http://cdn.example.com/a.png"},
+		"avatar not a url":           {"STREAMER_AVATAR_URL", "javascript:alert(1)"},
+		"avatar with credentials":    {"STREAMER_AVATAR_URL", "https://u:p@cdn.example.com/a.png"},
+		"streamer name too long":     {"STREAMER_NAME", strings.Repeat("a", 61)},
+		"negative checks per second": {"CONFIRM_CHECKS_PER_SECOND", "-1"},
+	}
+	for name, kv := range cases {
+		t.Run(name, func(t *testing.T) {
+			liveEnv(t)
+			t.Setenv(kv[0], kv[1])
+			_, err := LoadConfig()
+			if err == nil || !strings.Contains(err.Error(), kv[0]) {
+				t.Fatalf("%s=%q: want %s error, got %v", kv[0], kv[1], kv[0], err)
+			}
+		})
+	}
+}
+
+func TestSandboxAllowsLocalHTTPOrigins(t *testing.T) {
+	liveEnv(t)
+	t.Setenv("SANDBOX", "true")
+	t.Setenv("PUBLIC_BASE_URL", "http://localhost:8080")
+	t.Setenv("CORS_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
+	t.Setenv("STREAMER_AVATAR_URL", "http://localhost:5173/avatar.png")
+	if _, err := LoadConfig(); err != nil {
+		t.Fatalf("sandbox must accept local http origins: %v", err)
+	}
+	t.Setenv("CORS_ALLOWED_ORIGINS", "http://doar.example.com")
+	if _, err := LoadConfig(); err == nil {
+		t.Fatal("http outside localhost is refused even in the sandbox")
+	}
+}

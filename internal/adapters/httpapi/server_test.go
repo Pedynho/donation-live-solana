@@ -18,6 +18,13 @@ import (
 )
 
 func newServer(t *testing.T) *httptest.Server {
+	srv := httptest.NewServer(newAPI(t).Handler())
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// newAPI builds a Server on the memory store with real use cases.
+func newAPI(t *testing.T) *Server {
 	store := memory.New()
 	clock := apptest.NewClock(time.Date(2027, 1, 1, 20, 0, 0, 0, time.UTC))
 	st := app.DefaultSettings()
@@ -33,9 +40,7 @@ func newServer(t *testing.T) *httptest.Server {
 		Admin:   &app.AdminService{Store: store, IDs: ids, Clock: clock, Settings: st, Filter: filter, Dispatcher: disp},
 		Store:   store, Settings: st, AdminToken: "adm", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
-	srv := httptest.NewServer(s.Handler())
-	t.Cleanup(srv.Close)
-	return srv
+	return s
 }
 
 func do(t *testing.T, method, url, token, body string) (int, map[string]any) {

@@ -93,6 +93,7 @@ internal/adapters/        solanarpc, postgres, memory, tts/{google,piper,fake}, 
 internal/sandbox/         o ledger falso usado pelo mocksolana
 features/                 cenários BDD
 docs/overlay-contract.md  contrato do WebSocket com o overlay
+docs/donation-api.md      contrato da API com a página do doador
 ```
 
 Fluxo: `POST /api/charges` gera a referência e o link Solana Pay → o reconciliador lista as
@@ -105,9 +106,9 @@ e alerta (outbox) numa transação só, com a assinatura como chave única → o
 
 | Método | Rota | O que faz |
 |---|---|---|
-| POST | `/api/charges` | `{"donorName","message","asset":"SOL|USDC","amount":"0.5"}` → link Solana Pay, referência, validade |
-| GET | `/api/charges/{id}` | status (`pending`, `paid`, `expired`) e `payment.belowMinimum` |
-| GET | `/api/config` | moedas, mínimos, limites de texto |
+| POST | `/api/charges` | `{"donorName","message","asset":"SOL|USDC","amount":"0.5"}` → link Solana Pay, referência, validade. Sem nome = anônima |
+| GET | `/api/charges/{id}` | status (`pending`, `confirming`, `paid`, `expired`) e `payment.belowMinimum` |
+| GET | `/api/config` | moedas, mínimos, limites de texto, nome e foto do streamer |
 | POST | `/api/admin/alerts/test` | alerta de teste (Bearer `ADMIN_TOKEN`) |
 | POST | `/api/admin/alerts/{id}/skip` | pula o alerta (Bearer `ADMIN_TOKEN`) |
 | GET | `/api/admin/alerts` | alertas na fila (Bearer `ADMIN_TOKEN`) |
@@ -116,11 +117,15 @@ e alerta (outbox) numa transação só, com a assinatura como chave única → o
 | GET | `/audio/{arquivo}` | áudio dos alertas |
 | GET | `/healthz` | saúde |
 
+Detalhes das rotas da página do doador (campos, anônimo, `confirming`, CORS):
+[docs/donation-api.md](docs/donation-api.md).
+
 ## Limites conhecidos do MVP
 
 - A escuta é só pelo reconciliador (polling de `getSignaturesForAddress` a cada 30 s no modo real,
   2 s no sandbox). A assinatura `logsSubscribe` por WebSocket do plano ainda não foi feita, então o
-  alerta real pode atrasar até um ciclo do reconciliador além da finalização.
+  alerta real pode atrasar até um ciclo do reconciliador além da finalização. Com a página do doador
+  aberta, a transação vista em `confirmed` já entra na fila e não espera esse ciclo.
 - Uma assinatura que não finaliza em 2 min é descartada com log de erro.
 - O adaptador do Google usa REST com chave de API e o do Piper espera o servidor HTTP do piper1-gpl;
   nenhum dos dois foi testado contra o serviço real, só contra respostas simuladas.

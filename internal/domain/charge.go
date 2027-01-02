@@ -15,12 +15,14 @@ const (
 )
 
 // ChargeStatus is the lifecycle of a charge: pending → paid or expired (and paid after expired).
+// confirming is read-only: a transaction citing the reference was seen but is not finalized yet.
 type ChargeStatus string
 
 const (
-	ChargePending ChargeStatus = "pending"
-	ChargePaid    ChargeStatus = "paid"
-	ChargeExpired ChargeStatus = "expired"
+	ChargePending    ChargeStatus = "pending"
+	ChargeConfirming ChargeStatus = "confirming"
+	ChargePaid       ChargeStatus = "paid"
+	ChargeExpired    ChargeStatus = "expired"
 )
 
 // ValidationError explains which field is wrong.
@@ -47,6 +49,23 @@ type Charge struct {
 	ExpiresAt  time.Time
 	PaidAt     *time.Time
 	Signature  string
+	// SeenAt and SeenSignature record the first confirmed (not yet finalized) transaction that
+	// cited the reference. They only feed the confirming status; the donation still waits for
+	// the finalized transaction.
+	SeenAt        *time.Time
+	SeenSignature string
+}
+
+// Anonymous reports whether the donor chose not to give a name. An anonymous charge carries no
+// name and no message, so its alert is the anonymous card (donorName and message null).
+func (c Charge) Anonymous() bool { return c.DonorName == "" }
+
+var anonymousNames = map[string]bool{"anônimo": true, "anonimo": true, "anônima": true, "anonima": true}
+
+// IsAnonymousName reports whether the donor typed only the word "anônimo" (older donation pages
+// sent it as the name of an anonymous donation).
+func IsAnonymousName(name string) bool {
+	return anonymousNames[strings.ToLower(strings.TrimSpace(name))]
 }
 
 // NewChargeInput carries what is needed to open a charge.
@@ -62,9 +81,10 @@ type NewChargeInput struct {
 func NewCharge(in NewChargeInput, min Minimums) (Charge, error) {
 	name := strings.TrimSpace(in.DonorName)
 	msg := strings.TrimSpace(in.Message)
+	if name == "" || IsAnonymousName(name) {
+		name, msg = "", "" // anonymous: no name and no message (docs/overlay-contract.md)
+	}
 	switch {
-	case name == "":
-		return Charge{}, &ValidationError{"donorName", "obrigatório"}
 	case utf8.RuneCountInString(name) > MaxDonorNameRunes:
 		return Charge{}, &ValidationError{"donorName", fmt.Sprintf("até %d caracteres", MaxDonorNameRunes)}
 	case utf8.RuneCountInString(msg) > MaxMessageRunes:
@@ -83,12 +103,30 @@ func NewCharge(in NewChargeInput, min Minimums) (Charge, error) {
 	}, nil
 }
 
-// StatusAt returns the status as seen at now: a pending charge past its expiry reads as expired.
-func (c Charge) StatusAt(now time.Time) ChargeStatus {
-	if c.Status == ChargePending && now.After(c.ExpiresAt) {
+// StatusAt returns the status as seen at now. A pending charge whose payment was seen less than
+// confirmWindow ago reads as confirming (even past its expiry, since late payments count); after
+// that window, or with nothing seen, a pending charge past its expiry reads as expired.
+func (c Charge) StatusAt(now time.Time, confirmWindow time.Duration) ChargeStatus {
+	if c.Status != ChargePending {
+		return c.Status
+	}
+	if c.SeenAt != nil && now.Before(c.SeenAt.Add(confirmWindow)) {
+		return ChargeConfirming
+	}
+	if now.After(c.ExpiresAt) {
 		return ChargeExpired
 	}
-	return c.Status
+	return ChargePending
+}
+
+// MarkSeen records the first confirmed transaction that cited the reference. It returns false,
+// changing nothing, when the charge is paid or a transaction was already seen.
+func (c *Charge) MarkSeen(signature string, at time.Time) bool {
+	if c.Status != ChargePending || c.SeenAt != nil {
+		return false
+	}
+	c.SeenAt, c.SeenSignature = &at, signature
+	return true
 }
 
 // MarkPaid records the payment. A charge is accepted even after it expired (decision 10).

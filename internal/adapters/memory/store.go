@@ -61,6 +61,20 @@ func (s *Store) DeleteExpiredCharges(_ context.Context, before time.Time) (int, 
 	return n, nil
 }
 
+func (s *Store) MarkChargeSeen(_ context.Context, id, sig string, at time.Time) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.charges[id]
+	if !ok {
+		return false, app.ErrNotFound
+	}
+	if !c.MarkSeen(sig, at) {
+		return false, nil
+	}
+	s.charges[id] = c
+	return true, nil
+}
+
 func (s *Store) ChargeByReference(_ context.Context, refs []string) (domain.Charge, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

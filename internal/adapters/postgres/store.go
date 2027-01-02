@@ -93,13 +93,13 @@ func (s *Store) Migrate(ctx context.Context) error {
 // Close releases the pool.
 func (s *Store) Close() { s.DB.Close() }
 
-const chargeCols = `id, streamer_id, donor_name, message, asset, amount_units, reference, status, created_at, expires_at, paid_at, COALESCE(signature,'')`
+const chargeCols = `id, streamer_id, donor_name, message, asset, amount_units, reference, status, created_at, expires_at, paid_at, COALESCE(signature,''), seen_at, COALESCE(seen_signature,'')`
 
 func scanCharge(row pgx.Row) (domain.Charge, error) {
 	var c domain.Charge
 	var asset, status string
 	err := row.Scan(&c.ID, &c.StreamerID, &c.DonorName, &c.Message, &asset, &c.Amount.Units, &c.Reference,
-		&status, &c.CreatedAt, &c.ExpiresAt, &c.PaidAt, &c.Signature)
+		&status, &c.CreatedAt, &c.ExpiresAt, &c.PaidAt, &c.Signature, &c.SeenAt, &c.SeenSignature)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, app.ErrNotFound
 	}
@@ -125,6 +125,21 @@ func (s *Store) DeleteExpiredCharges(ctx context.Context, before time.Time) (int
 		return 0, err
 	}
 	return int(tag.RowsAffected()), nil
+}
+
+func (s *Store) MarkChargeSeen(ctx context.Context, id, sig string, at time.Time) (bool, error) {
+	tag, err := s.DB.Exec(ctx, `UPDATE charges SET seen_at=$2, seen_signature=$3
+		WHERE id=$1 AND status='pending' AND seen_at IS NULL`, id, at, sig)
+	if err != nil {
+		return false, err
+	}
+	if tag.RowsAffected() == 1 {
+		return true, nil
+	}
+	if _, err := s.GetCharge(ctx, id); err != nil {
+		return false, err
+	}
+	return false, nil
 }
 
 func (s *Store) ChargeByReference(ctx context.Context, refs []string) (domain.Charge, error) {

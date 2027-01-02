@@ -33,6 +33,17 @@ type Server struct {
 	Log        *slog.Logger
 	// ChargeLimiter limits POST /api/charges per client; nil means no limit.
 	ChargeLimiter *RateLimiter
+	// CORS lists the origins allowed to call the donor routes from another domain; nil or empty
+	// sends no CORS headers.
+	CORS *CORS
+	// Streamer is shown at the top of the donation page (GET /api/config).
+	Streamer StreamerProfile
+}
+
+// StreamerProfile is the public name and photo of the streamer. Empty fields go out as null.
+type StreamerProfile struct {
+	Name      string
+	AvatarURL string
 }
 
 // Handler returns the router.
@@ -58,7 +69,7 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("GET /overlay/test", http.RedirectHandler("/overlay/test/", http.StatusFound))
 		mux.Handle("GET /overlay/test/", http.StripPrefix("/overlay/test/", http.FileServer(http.FS(sub))))
 	}
-	return s.logRequests(mux)
+	return s.logRequests(s.CORS.Wrap(mux))
 }
 
 func (s *Server) logRequests(next http.Handler) http.Handler {
@@ -128,9 +139,19 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"assets": []string{"SOL", "USDC"}, "minimums": mins, "wallet": s.Settings.WalletAddress,
 		"maxDonorName": domain.MaxDonorNameRunes, "maxMessage": domain.MaxMessageRunes, "sandbox": s.Sandbox,
+		"streamer": map[string]*string{"name": nullable(s.Streamer.Name), "avatarUrl": nullable(s.Streamer.AvatarURL)},
 	})
 }
 
+func nullable(v string) *string {
+	if v == "" {
+		return nil
+	}
+	return &v
+}
+
+// chargeReq is the body of POST /api/charges. A missing, null or blank donorName (or just the
+// word "Anônimo") opens an anonymous charge.
 type chargeReq struct {
 	DonorName string `json:"donorName"`
 	Message   string `json:"message"`
@@ -139,10 +160,12 @@ type chargeReq struct {
 }
 
 type chargeResp struct {
-	ID           string     `json:"id"`
-	Status       string     `json:"status"`
-	DonorName    string     `json:"donorName"`
-	Message      string     `json:"message"`
+	ID     string `json:"id"`
+	Status string `json:"status"`
+	// DonorName and Message are null for an anonymous charge.
+	DonorName    *string    `json:"donorName"`
+	Message      *string    `json:"message"`
+	Anonymous    bool       `json:"anonymous"`
 	Amount       amountJSON `json:"amount"`
 	Reference    string     `json:"reference"`
 	SolanaPayURL string     `json:"solanaPayUrl"`
@@ -170,9 +193,13 @@ func toAmount(a domain.Amount) amountJSON {
 
 func toChargeResp(v app.ChargeView) chargeResp {
 	c := v.Charge
-	return chargeResp{ID: c.ID, Status: string(v.Status), DonorName: c.DonorName, Message: c.Message,
+	r := chargeResp{ID: c.ID, Status: string(v.Status), Anonymous: c.Anonymous(),
 		Amount: toAmount(c.Amount), Reference: c.Reference, SolanaPayURL: v.SolanaPayURL,
 		ExpiresAt: c.ExpiresAt, PaidAt: c.PaidAt, Signature: c.Signature}
+	if !r.Anonymous {
+		r.DonorName, r.Message = &c.DonorName, &c.Message
+	}
+	return r
 }
 
 func (s *Server) createCharge(w http.ResponseWriter, r *http.Request) {

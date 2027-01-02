@@ -56,6 +56,9 @@ type ChainReader interface {
 	// RecentSignatures lists up to limit finalized signatures older than before (if set) and newer
 	// than until (if set), newest first.
 	RecentSignatures(ctx context.Context, address, before, until string, limit int) ([]SignatureInfo, error)
+	// ConfirmedSignatures lists up to limit signatures citing address at commitment confirmed
+	// (finalized or not yet), newest first. Used only to show a charge as confirming.
+	ConfirmedSignatures(ctx context.Context, address string, limit int) ([]SignatureInfo, error)
 }
 
 // RecordDonationResult tells whether the donation was new.
@@ -69,6 +72,9 @@ type Store interface {
 	GetCharge(ctx context.Context, id string) (domain.Charge, error)
 	// DeleteExpiredCharges removes pending charges that expired before the given time.
 	DeleteExpiredCharges(ctx context.Context, expiredBefore time.Time) (int, error)
+	// MarkChargeSeen records the first confirmed transaction citing the charge's reference, only
+	// while the charge is pending and nothing was seen yet. It reports whether it wrote.
+	MarkChargeSeen(ctx context.Context, id, signature string, at time.Time) (bool, error)
 	// ChargeByReference finds a charge that is not paid yet among the references.
 	ChargeByReference(ctx context.Context, references []string) (domain.Charge, error)
 

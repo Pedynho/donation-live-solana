@@ -90,12 +90,15 @@ func run() error {
 	ingestor := &app.Ingestor{Handler: handler, Chain: chain, Store: store, Settings: st, Log: log.With("component", "ingestor")}
 
 	api := &httpapi.Server{
-		Charges: &app.ChargeService{Store: store, IDs: ids, Refs: system.References{}, Clock: clock, Settings: st, Filter: filter},
+		Charges: &app.ChargeService{Store: store, IDs: ids, Refs: system.References{}, Clock: clock, Settings: st, Filter: filter,
+			Chain: chain, OnSeen: func(sig string) { go ingestor.Enqueue(sig) }, Log: log.With("component", "charges")},
 		Admin: &app.AdminService{Store: store, IDs: ids, Clock: clock, Settings: st, Filter: filter,
 			Dispatcher: dispatcher, OnAlertQueued: preparer.Wake.Notify},
 		Store: store, Settings: st, AdminToken: cfg.AdminToken, Sandbox: cfg.Sandbox,
 		Audio: audio.Handler(), Overlay: hub, Log: log.With("component", "http"),
 		ChargeLimiter: &httpapi.RateLimiter{PerMinute: cfg.ChargeRateLimit, TrustProxy: cfg.TrustProxy},
+		CORS:          httpapi.NewCORS(cfg.CORSAllowedOrigins),
+		Streamer:      httpapi.StreamerProfile{Name: cfg.StreamerName, AvatarURL: cfg.StreamerAvatarURL},
 	}
 	janitor := &app.Janitor{Store: store, Clock: clock, ChargeRetention: st.ChargeRetention,
 		Audio: audio, AudioRetention: st.AudioRetention, Log: log.With("component", "janitor")}
@@ -118,7 +121,8 @@ func run() error {
 		voiceNames[i] = v.Name()
 	}
 	log.Info("donations service started", "addr", cfg.HTTPAddr, "sandbox", cfg.Sandbox, "store", cfg.Store,
-		"rpc", chain.Endpoint(), "wallet", st.WalletAddress, "voices", voiceNames, "reconcile", cfg.ReconcileInterval.String())
+		"rpc", chain.Endpoint(), "wallet", st.WalletAddress, "voices", voiceNames, "reconcile", cfg.ReconcileInterval.String(),
+		"cors_origins", cfg.CORSAllowedOrigins)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

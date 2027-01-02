@@ -53,7 +53,8 @@ Toda mensagem leva `version: 1`; mensagem sem `version` é lida como versão 1.
 - `donorName` até 30 caracteres, `message` até 200, já moderados e limpos (sem caracteres invisíveis
   nem de controle, além de quebra de linha). Links, @perfis, e-mails e telefones chegam como `***`.
   Mostrar sempre como texto puro.
-- Doação anônima (sem referência, ou paga em outra moeda): `donorName: null` e `message: null`.
+- Doação anônima (cobrança aberta sem nome, transferência sem referência, ou paga em outra moeda):
+  `donorName: null` e `message: null`. Uma doação sem nome nunca chega como `"Anônimo"`.
 - Doação com nome e sem mensagem: `message: ""`.
 - `audio` é `null` só quando a voz falhou no Google e no Piper.
 - `mime` vem `audio/wav` no MVP (Google em LINEAR16, Piper e voz falsa do sandbox geram WAV).
